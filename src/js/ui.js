@@ -176,7 +176,7 @@ function renderMonthPanel(){
                      : ((r.auto&&r.manualPriceAt===activeMonth)?`<span class="badge manual-ok" title="已手动修正">✓</span>`:(r.auto?"":manualPriceBadge)));
           priceCell=`${moneyCell(r.price,r.currency||"CNY",fmtPrice)} ${badge}`;
         }else if(!cls.hasQty){
-          priceCell=moneyCell(rowNative(r),r.currency||"CNY")+((r.cls==="fund"||r.cls==="fixed")?manualPriceBadge:"");
+          priceCell=moneyCell(rowNative(r),r.currency||"CNY")+(valuationPolicy(r)?.trackFreshness?manualPriceBadge:"");
         }
         const autoBtn = (cls&&cls.hasAuto&&r.auto)
           ? `<button class="mini icon-btn" data-price="${idx}" title="更新股价：${escapeAttr(r.market||"")}:${escapeAttr(r.symbol||"")}" aria-label="更新股价">↻</button>` : "";
@@ -206,7 +206,7 @@ function renderMonthPanel(){
     return `<div class="mobile-group">${escapeHTML(g)}</div>`+items.map(({r,idx})=>{
       const cls=ASSET_CLASSES[r.cls], cny=rowCNY(r), pct=cny<0?(t.liab?Math.abs(cny/t.liab*100):0):(t.assets?cny/t.assets*100:0);
       const pnl=assetPnl.rowPnl[r.id]||0;
-      const needsManualPrice=(r.cls==="fund"||r.cls==="fixed")&&r.manualPriceAt!==activeMonth;
+      const needsManualPrice=valuationPolicy(r)?.trackFreshness&&r.manualPriceAt!==activeMonth;
       const failedAutoPrice=r.cls==="stock"&&r.auto&&r.priceStatus==="warn";
       const priceAction=(needsManualPrice||failedAutoPrice)?` <button type="button" class="badge ${failedAutoPrice?"warn":"manual"} price-status-btn" data-price-edit="${idx}" title="点击修改价格" aria-label="修改价格">${failedAutoPrice?"❗":"✎"}</button>`:"";
       const price=(cls.hasQty?`${fmtQuantity(r.qty)} × ${fmtPrice(r.price)} ${escapeHTML(r.currency||"CNY")}`:moneyCell(rowNative(r),r.currency||"CNY"))+priceAction;
@@ -251,7 +251,7 @@ function renderMonthPanel(){
       <thead><tr><th>日期</th><th>类型</th><th>流出方</th><th>流入方</th><th>金额</th><th>备注</th><th>操作</th></tr></thead>
       <tbody>${renderFlowRows()}</tbody>
     </table></div>
-    <p class="hint">收入、资产收益、支出、转账、买入、卖出、还款和手工估值调整会自动同步修改上方资产负债表；删除流水会回滚其影响。</p>`;
+    <p class="hint">收入、资产收益、支出、转账、买入、卖出、还款和手工估值调整会自动同步修改上方资产负债表；基金估值调整仅作为内部记录保留，收益直接体现在基金的本月盈亏中；删除流水会回滚其影响。</p>`;
 
   // 事件
   const demoBackup=$("btnDemoBackup"); if(demoBackup) demoBackup.addEventListener("click",()=>backupCurrentLedger());
@@ -380,9 +380,11 @@ function renderFlowSummary(){
 }
 function renderFlowRows(){
   const m=ledger.months[activeMonth];
-  if(!m.flows || !m.flows.length)
+  // 内部事件保留给对账、同步与回滚，不占用用户的日常流水表。
+  const visibleFlows=(m.flows||[]).filter(f=>!isInternalFlow(f));
+  if(!visibleFlows.length)
     return `<tr><td colspan="7" class="empty">本月暂无流水，点「＋ 添加流水」开始。</td></tr>`;
-  const sorted = m.flows.map((f,i)=>({f,i})).sort((a,b)=>(a.f.date||"").localeCompare(b.f.date||""));
+  const sorted = visibleFlows.map((f,i)=>({f,i})).sort((a,b)=>(a.f.date||"").localeCompare(b.f.date||""));
   return sorted.map(({f,i})=>{
     const ft=FLOW_TYPES[f.kind];
     const fromTxt = escapeHTML(f.fromAssetId ? assetLabel(f.fromAssetId) : (f.fromText||"-"));
@@ -440,7 +442,7 @@ function manualValuationDate(monthKey){
   const [year,month]=monthKey.split("-").map(Number);
   return `${monthKey}-${String(new Date(year,month,0).getDate()).padStart(2,"0")}`;
 }
-function supportsManualValuationFlow(row){ return ["cash","liability","fixed","fund"].includes(row?.cls); }
+function supportsManualValuationFlow(row){ return valuationPolicy(row)?.record===true; }
 function openAssetDialog(editIdx){
   const m = ledger.months[activeMonth];
   refreshAssetSuggestions();
@@ -527,7 +529,7 @@ $("btnAssetOk").addEventListener("click",async()=>{
           m.flows.push(rec);
           applyFlow(rec,+1);
         }else row.value=nextPrice;
-        if(row.cls==="fund"||row.cls==="fixed") row.manualPriceAt=activeMonth;
+        if(valuationPolicy(row)?.trackFreshness) row.manualPriceAt=activeMonth;
       }
     });
     if(ok) $("assetDialog").hidden=true;
@@ -555,7 +557,7 @@ $("btnAssetOk").addEventListener("click",async()=>{
     row.manualPriceAt = row.auto ? null : activeMonth;
   }else{
     row.value = Number($("adValue").value)||0;
-    row.manualPriceAt = (row.cls==="fund"||row.cls==="fixed") ? activeMonth : null;
+    row.manualPriceAt = valuationPolicy(row)?.trackFreshness ? activeMonth : null;
   }
   // 确保货币进入当月汇率表
   row.costBasisCNY=Math.abs((row.cls==="stock"?row.qty*row.price:row.value)*fxRate(row.currency));

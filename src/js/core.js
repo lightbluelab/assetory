@@ -11,11 +11,11 @@
 const APP_NAME = "Assetory";
 // 资产大类定义: 决定录入时填哪些字段
 const ASSET_CLASSES = {
-  stock:     { name:"股票",     hasQty:true,  hasAccount:true,  hasAuto:true,  sign:1  },
-  fund:      { name:"基金",     hasQty:false, hasAccount:true,  hasAuto:false, sign:1  },
-  cash:      { name:"现金",     hasQty:false, hasAccount:true,  hasAuto:false, sign:1  },
-  liability: { name:"负债",     hasQty:false, hasAccount:true,  hasAuto:false, sign:-1 },
-  fixed:     { name:"固定资产", hasQty:false, hasAccount:false, hasAuto:false, sign:1  },
+  stock:     { name:"股票",     hasQty:true,  hasAccount:true,  hasAuto:true,  sign:1,  valuation:{treatment:"marketPnl",       record:false, trackFreshness:false} },
+  fund:      { name:"基金",     hasQty:false, hasAccount:true,  hasAuto:false, sign:1,  valuation:{treatment:"marketPnl",       record:true,  trackFreshness:true } },
+  cash:      { name:"现金",     hasQty:false, hasAccount:true,  hasAuto:false, sign:1,  valuation:{treatment:"balanceAdjustment",record:true,  trackFreshness:false} },
+  liability: { name:"负债",     hasQty:false, hasAccount:true,  hasAuto:false, sign:-1, valuation:{treatment:"balanceAdjustment",record:true,  trackFreshness:false} },
+  fixed:     { name:"固定资产", hasQty:false, hasAccount:false, hasAuto:false, sign:1,  valuation:{treatment:"balanceAdjustment",record:true,  trackFreshness:true } },
 };
 // 流水类型定义: from/to 指定各端是"哪类资产"还是自由文本
 // side 值: 'cash'|'holding'(股票+基金+固定资产)|'asset'(全部非负债资产)|'liability'|'free'
@@ -30,6 +30,9 @@ const FLOW_TYPES = {
   // 仅由资产盘点自动生成，不提供给普通流水录入。amount 可正可负。
   valuation:{ name:"手工估值调整", from:"free", to:"balance", needQtyPrice:false, internal:true },
 };
+function valuationPolicy(row){ return ASSET_CLASSES[row?.cls]?.valuation||null; }
+function valuationContributesToPnl(row){ return valuationPolicy(row)?.treatment==="marketPnl"; }
+function isInternalFlow(flow){ return FLOW_TYPES[flow?.kind]?.internal===true; }
 const HAS_FS = ("showOpenFilePicker" in window && "showDirectoryPicker" in window);
 const IDB_DB = "assetoryDB", IDB_STORE = "handles";
 

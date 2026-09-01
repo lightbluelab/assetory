@@ -61,8 +61,11 @@ function assetProfitAttribution(mKey,prevKey){
       addExpectedNative(f.fromAssetId,-flowAmount(f)); addExpectedNative(f.toAssetId,-flowAmount(f));
     }else if(f.kind==="valuation"){
       const target=assetByFlow(m,f,"to");
-      const signed=value*(ASSET_CLASSES[target?.cls]?.sign||1);
-      addExpected(f.toAssetId,signed); addExpectedNative(f.toAssetId,flowAmount(f));
+      // 市场重估属于资产收益；账面修正才作为显式余额变化扣除。
+      if(!valuationContributesToPnl(target)){
+        const signed=value*(ASSET_CLASSES[target?.cls]?.sign||1);
+        addExpected(f.toAssetId,signed); addExpectedNative(f.toAssetId,flowAmount(f));
+      }
     }
   });
   const curById=new Map(m.balance.map(row=>[row.id,row]));
@@ -92,7 +95,8 @@ function profitAttribution(mKey,prevKey){
     else if(f.kind==="expense") deltas["支出"]=(deltas["支出"]||0)-value;
     else if(f.kind==="valuation"){
       const target=assetByFlow(ledger.months[mKey],f,"to");
-      deltas["其它贡献"]=(deltas["其它贡献"]||0)+value*(ASSET_CLASSES[target?.cls]?.sign||1);
+      // 市场重估已归入资产本月盈亏，不能再计入“其它贡献”。
+      if(!valuationContributesToPnl(target)) deltas["其它贡献"]=(deltas["其它贡献"]||0)+value*(ASSET_CLASSES[target?.cls]?.sign||1);
     }
   });
   asset.entries.forEach(({row,pnl})=>{

@@ -128,6 +128,47 @@ const functionSource=(text,name,nextName)=>{
   assert.equal(vm.runInContext('previousAvailableMonthKey("2026-03")',context),"2026-01");
 }
 
+// 市场型估值计入资产本月盈亏，且整体归因不再额外记入“其它贡献”。
+{
+  const trends=source("src/js/trends.js");
+  const assetCode=functionSource(trends,"assetProfitAttribution","profitAttribution");
+  const profitCode=functionSource(trends,"profitAttribution","renderTrend");
+  const fund={id:"fund",cls:"fund",group:"基金",currency:"CNY",value:120};
+  const valuation={kind:"valuation",toAssetId:"fund",amount:20,currency:"CNY"};
+  const months={"2026-01":{balance:[{...fund,value:100}],opening:[{...fund,value:100}],flows:[],fxRates:{CNY:1}},"2026-02":{balance:[fund],flows:[valuation],fxRates:{CNY:1}}};
+  const context={
+    ledger:{months}, flowCNY:flow=>flow.amount, flowAmount:flow=>flow.amount, fxRate:()=>1,
+    assetByFlow:(month,flow)=>month.balance.find(row=>row.id===flow.toAssetId),
+    rowNative:row=>row.value, rowCNY:row=>row.value,
+    ASSET_CLASSES:{fund:{sign:1,valuation:{treatment:"marketPnl"}}},
+    valuationContributesToPnl:row=>row?.cls==="fund",
+    openingBaseline:key=>({balance:months[key].opening,fxRates:{CNY:1}}),
+    monthTotals:key=>({net:months[key].balance.reduce((sum,row)=>sum+row.value,0)}), balanceTotals:balance=>({net:balance.reduce((sum,row)=>sum+row.value,0)}),
+    contributionGroup:row=>row.group, Math, Map, Set
+  };
+  vm.createContext(context); vm.runInContext(`${assetCode}\n${profitCode}`,context);
+  assert.equal(vm.runInContext('assetProfitAttribution("2026-02","2026-01").rowPnl.fund',context),20);
+  const attribution=vm.runInContext('profitAttribution("2026-02","2026-01")',context);
+  assert.equal(attribution.deltas["基金"],20);
+  assert.equal(attribution.deltas["其它贡献"]||0,0);
+  assert.equal(attribution.netDelta,20);
+}
+
+// 内部估值记录不渲染；普通业务流水仍渲染。
+{
+  const ui=source("src/js/ui.js");
+  const code=functionSource(ui,"renderFlowRows","renderFxBar");
+  const context={
+    ledger:{months:{"2026-02":{balance:[],flows:[{id:"internal-value",kind:"valuation",date:"2026-02-28",amount:20,currency:"CNY"},{id:"visible-income",kind:"income",date:"2026-02-28",amount:10,currency:"CNY"}]}}}, activeMonth:"2026-02",
+    isInternalFlow:flow=>flow.kind==="valuation", FLOW_TYPES:{valuation:{name:"手工估值调整"},income:{name:"收入"}}, assetLabel:id=>id,
+    escapeHTML:String, escapeAttr:String, moneyCell:value=>String(value), fmtQuantity:String, fmtPrice:String
+  };
+  vm.createContext(context); vm.runInContext(code,context);
+  const html=vm.runInContext("renderFlowRows()",context);
+  assert.doesNotMatch(html,/internal-value|>20</);
+  assert.match(html,/visible-income|>10</);
+}
+
 // 完整金额保留小数，币种文本进入 HTML 前必须转义。
 {
   const core=source("src/js/core.js");
