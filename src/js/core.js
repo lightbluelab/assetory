@@ -310,10 +310,12 @@ function amount(n){
   const full=fmtFull(n), compact=fmtCompact(n);
   return `<span class="amount" title="完整金额：${full}">${compact}</span>`;
 }
+function roundedMoney(n){
+  return Math.sign(n)*Math.round(Math.abs(n)) || 0;
+}
 function fmtMoney(n){
   if(n==null||isNaN(n)) return "-";
-  const value=Number(n), neg=value<0;
-  return (neg?"-":"")+Math.round(Math.abs(value)).toLocaleString("zh-CN");
+  return roundedMoney(n).toLocaleString("zh-CN");
 }
 function fmtQuantity(n){
   if(n==null||isNaN(n)) return "-";
@@ -451,29 +453,17 @@ function previousAvailableMonthKey(mKey){
 function cashFlowTotals(mKey){
   const m=ledger.months[mKey];
   const detail={income:0,nonCashIncome:0,assetIncome:0,expense:0,buy:0,sell:0,repay:0,transfer:0};
-  let inflow=0, outflow=0;
-  (m?.flows||[]).forEach(f=>{
-    const amount=flowAmount(f)*fxRate(f.currency||"CNY",mKey);
-    if(f.kind==="income"){
-      if(f.nonCashIncome===true) detail.nonCashIncome+=amount;
-      else { detail.income+=amount; inflow+=amount; }
-    }else{
-      detail[f.kind]=(detail[f.kind]||0)+amount;
-    }
-    if(f.kind==="assetIncome") inflow+=amount;
-    else if(f.kind==="expense"||f.kind==="repay") outflow+=amount;
-    else if(f.kind==="buy"){ if(amount>=0) outflow+=amount; else inflow-=amount; }
-    else if(f.kind==="sell"){ if(amount>=0) inflow+=amount; else outflow-=amount; }
-  });
+  for(const flow of m?.flows||[]){
+    if(isInternalFlow(flow)) continue;
+    const value=flowCNY(flow,mKey);
+    // 旧账本用负卖出记录回补。分类和现金流方向使用同一个金额。
+    if(flow.kind==="sell" && value<0) detail.buy-=value;
+    else if(flow.kind==="buy" && value<0) detail.sell-=value;
+    else if(flow.kind==="income" && flow.nonCashIncome) detail.nonCashIncome+=value;
+    else detail[flow.kind]+=value;
+  }
+  const inflow=detail.income+detail.assetIncome+detail.sell;
+  const outflow=detail.expense+detail.buy+detail.repay;
   return {inflow,outflow,net:inflow-outflow,detail};
-}
-// 某月按分组的人民币金额(用于堆叠图)
-function balanceGroupTotals(balance,mKey){
-  const g={};
-  (balance||[]).forEach(row=>{ const group=row.group||"未分组"; g[group]=(g[group]||0)+rowCNY(row,mKey); });
-  return g;
-}
-function monthGroupTotals(mKey){
-  return balanceGroupTotals(ledger.months[mKey]?.balance,mKey);
 }
 function flowCNY(f,mKey){ return flowAmount(f)*fxRate(f.currency||"CNY",mKey); }

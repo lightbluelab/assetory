@@ -2,6 +2,9 @@ function contributionGroup(row){
   const prefix=row.cls==="liability"?"负债":"资产";
   return prefix+"·"+(row.group||ASSET_CLASSES[row.cls]?.name||"未分组");
 }
+function contributionLabel(name){
+  return name.startsWith("资产·")?name.slice(3):name;
+}
 function balanceTotals(balance,fxRates){
   let net=0, assets=0, liab=0;
   (balance||[]).forEach(row=>{
@@ -20,97 +23,237 @@ function openingBaseline(mKey){
   const balance=(m?.opening||[]).map(open=>({...currentById.get(open.id),...open}));
   return {balance,fxRates:m?.fxRates||{CNY:1}};
 }
-// 逐资产扣除流水的直接影响：交易按成本/成交额，资产收益归入来源资产，剩余即价格、汇率或手工估值贡献。
-// 该结果同时供月度资产负债表与整体趋势使用，避免两处归因口径不一致。
-function assetProfitAttribution(mKey,prevKey){
-  const m=ledger.months[mKey];
-  if(!m) return {m:mKey,rowPnl:{},entries:[],isBaseline:true};
-  const hasPrevious=Boolean(prevKey&&ledger.months[prevKey]);
-  const prev=hasPrevious?ledger.months[prevKey]:openingBaseline(mKey);
-  const prevFxKey=hasPrevious?prevKey:mKey;
-  const expected={}, expectedNative={}, assetIncome={}, realized={};
-  const addExpected=(assetId,value)=>{ if(assetId) expected[assetId]=(expected[assetId]||0)+value; };
-  const addExpectedNative=(assetId,value)=>{ if(assetId) expectedNative[assetId]=(expectedNative[assetId]||0)+value; };
-  const addAssetIncome=(assetId,value)=>{ if(assetId) assetIncome[assetId]=(assetIncome[assetId]||0)+value; };
-  const addRealized=(assetId,value)=>{ if(assetId) realized[assetId]=(realized[assetId]||0)+value; };
-  (m.flows||[]).forEach(f=>{
-    const value=flowCNY(f,mKey);
-    if(f.kind==="income"){
-      addExpected(f.toAssetId,+value); addExpectedNative(f.toAssetId,+flowAmount(f));
-    }else if(f.kind==="expense"){
-      addExpected(f.fromAssetId,-value); addExpectedNative(f.fromAssetId,-flowAmount(f));
+function periodOpeningTotals(firstKey){
+  const previous=previousAvailableMonthKey(firstKey);
+  const {balance,fxRates}=ledger.months[previous]||openingBaseline(firstKey);
+  return balanceTotals(balance,fxRates);
+}
+
+function tradeInAssetCurrency(flow,cny,rate){
+  if(flow.holdingAmount!=null) return flow.holdingAmount;
+  if(flow.qty && flow.price>0) return flow.qty*flow.price;
+  return cny/rate;
+}
+
+// 按持仓方向记录数量与成本。买入和回补为正，卖出和开空为负。
+// 区间内建仓用逐笔成交额，期初已有的多仓优先使用已记录的人民币成本。
+function recordTrade(entry,position,{flow,units,native,cny}){
+  const sale=flow.kind==="sell" && native<0;
+  const proceeds=-cny;
+  const recordedCost=flow.costReductionCNY || (flow.realizedPnlCNY!=null ? proceeds-flow.realizedPnlCNY : 0);
+  const known=sale && recordedCost>0 && !(flow.costAddedCNY>0);
+  if(!units || (sale && entry.row.cls!=="stock" && !position.units)){
+    // 只有金额的旧流水无法按数量分摊成本。
+    if(known){
+      entry.realized+=proceeds-recordedCost;
+      entry.realizedNative+=(proceeds-recordedCost)/entry.rate;
+    }else if(sale) entry.incomplete=true;
+    return;
+  }
+  if(position.units*units>=0){
+    position.units+=units;
+    position.native+=native;
+    position.cny+=cny;
+    return;
+  }
+
+  const share=Math.min(1,Math.abs(units/position.units));
+  const costNative=position.native*share, costCNY=position.cny*share;
+  if(position.missing && !known){
+    entry.incomplete=true;
+  }else{
+    const useRecorded=position.opening && known;
+    const realized=proceeds-(useRecorded?recordedCost:costCNY);
+    entry.realized+=realized;
+    if(position.missing) entry.realizedNative+=realized/entry.rate;
+    else if(useRecorded && entry.row.currency==="CNY") entry.realizedNative+=-native-recordedCost;
+    else entry.realizedNative+=-native-costNative;
+    if(sale){
+      entry.estimated ||= !known && (position.opening || Boolean(entry.fundPrice?.estimated));
+      entry.estimatedNative ||= position.opening && entry.row.currency!=="CNY";
     }
-    else if(f.kind==="buy"){
-      addExpected(f.fromAssetId,-value); addExpected(f.toAssetId,+value);
-      addExpectedNative(f.fromAssetId,-flowAmount(f));
-      addRealized(f.toAssetId,Number(f.realizedPnlCNY||0));
-    }else if(f.kind==="sell"){
-      addExpected(f.toAssetId,+value); addExpected(f.fromAssetId,-value);
-      addExpectedNative(f.toAssetId,+flowAmount(f));
-      addRealized(f.fromAssetId,Number(f.realizedPnlCNY||0));
-    }else if(f.kind==="assetIncome"){
-      addExpected(f.toAssetId,+value); addExpectedNative(f.toAssetId,+flowAmount(f)); addAssetIncome(f.fromAssetId,value);
-    }else if(f.kind==="transfer"){
-      addExpected(f.fromAssetId,-value);
-      const toRow=assetByFlow(m,f,"to"), toCurrency=f.toCurrency||toRow?.currency||f.currency||"CNY";
-      const toAmount=Number(f.toAmount!=null?f.toAmount:f.amount||0);
-      addExpected(f.toAssetId,toAmount*fxRate(toCurrency,mKey));
-      addExpectedNative(f.fromAssetId,-flowAmount(f)); addExpectedNative(f.toAssetId,+toAmount);
-    }else if(f.kind==="repay"){
-      addExpected(f.fromAssetId,-value); addExpected(f.toAssetId,+value);
-      addExpectedNative(f.fromAssetId,-flowAmount(f)); addExpectedNative(f.toAssetId,-flowAmount(f));
-    }else if(f.kind==="valuation"){
-      const target=assetByFlow(m,f,"to");
-      // 市场重估属于资产收益；账面修正才作为显式余额变化扣除。
-      if(!valuationContributesToPnl(target)){
-        const signed=value*(ASSET_CLASSES[target?.cls]?.sign||1);
-        addExpected(f.toAssetId,signed); addExpectedNative(f.toAssetId,flowAmount(f));
+  }
+  position.native-=costNative;
+  position.cny-=costCNY;
+  position.units+=units;
+  if(share===1){
+    position.units=0;
+    position.opening=false;
+    position.missing=false;
+  }
+}
+
+// 申赎只改变持有份额，估值才改变基金单价。
+function adjustFundValue(price,position,delta){
+  const before=position.units;
+  position.units+=delta;
+  if(before<0 || position.units<0) price.insufficient=true;
+  else if(before>0) price.factor*=position.units/before;
+}
+
+function attributeHolding(entry,positions){
+  const {id,row,events,start}=entry;
+  const units=row.cls==="stock" ? start?.row.qty||0 : start?.native||0;
+  let position=positions.get(id);
+  if(!position || !units || !position.units){
+    position={units,native:start?.native||0,cny:start?.cny||0,opening:units!==0,missing:units!==0 && !start?.native};
+    positions.set(id,position);
+  }else{
+    // 旧股票流水可能只记金额，按月末实际股数延续每股成本。
+    if(row.cls==="stock" && position.units!==units){
+      position.native*=units/position.units;
+      position.cny*=units/position.units;
+    }
+    position.units=units;
+  }
+
+  const fund=row.cls==="fund";
+  if(fund) entry.fundPrice={factor:1,observed:units>0};
+  // 原币盈亏已扣除申赎。再扣除显式估值，即为只体现在月末余额里的变动。
+  let unrecorded=entry.pnlNative-(entry.valuations||0);
+
+  // 补录或修改日期后，流水在账本中的顺序可能不同于成交顺序。同日保留录入顺序。
+  events.sort((a,b)=>(a.flow.date||"").localeCompare(b.flow.date||""));
+  for(const event of events){
+    if(event.flow.kind==="valuation"){
+      if(fund) adjustFundValue(entry.fundPrice,position,event.units);
+      else position.units+=event.units;
+      continue;
+    }
+    if(fund){
+      const price=entry.fundPrice;
+      price.observed ||= event.units>0;
+      if(Math.abs(unrecorded)>1e-8){
+        price.estimated=true;
+        if(event.units<0 && position.units>0 && position.units+unrecorded+event.units>=-1e-8){
+          adjustFundValue(price,position,unrecorded);
+          unrecorded=0;
+        }
+      }
+      if(position.units+event.units < -1e-8) price.insufficient=true;
+    }else if(row.cls==="stock"){
+      const price=event.flow.price>0?event.flow.price:Math.abs(event.native/event.units);
+      if(Number.isFinite(price)){
+        const quote={price,direction:Math.sign(event.units||event.native)};
+        entry.firstTrade ||= quote;
+        entry.lastTrade=quote;
       }
     }
-  });
-  const curById=new Map(m.balance.map(row=>[row.id,row]));
-  const prevById=new Map((prev.balance||[]).map(row=>[row.id,row]));
-  const rowPnl={}, entries=[];
-  new Set([...curById.keys(),...prevById.keys()]).forEach(id=>{
-    const current=curById.get(id), previous=prevById.get(id), row=current||previous;
-    const previousValue=previous?rowNative(previous)*fxRate(previous.currency||"CNY",prevFxKey)*(ASSET_CLASSES[previous.cls]?.sign||1):0;
-    const delta=(current?rowCNY(current,mKey):0)-previousValue;
-    const pnl=delta-(expected[id]||0)+(assetIncome[id]||0);
-    const manualAdjustment=row?.cls==="cash"
-      ? ((current?rowNative(current):0)-(previous?rowNative(previous):0)-(expectedNative[id]||0))*fxRate(row.currency||"CNY",mKey)
-      : 0;
-    const fxImpact=row?.cls==="cash"?pnl-(assetIncome[id]||0)-manualAdjustment:0;
-    rowPnl[id]=pnl;
-    entries.push({id,row,pnl,income:assetIncome[id]||0,realized:realized[id]||0,manualAdjustment,fxImpact,unrealized:pnl-(assetIncome[id]||0)-(realized[id]||0)});
-  });
-  return {m:mKey,rowPnl,entries,isBaseline:!hasPrevious};
+    recordTrade(entry,position,event);
+  }
+  if(fund && Math.abs(unrecorded)>1e-8) adjustFundValue(entry.fundPrice,position,unrecorded);
 }
-function profitAttribution(mKey,prevKey){
-  const hasPrevious=Boolean(prevKey&&ledger.months[prevKey]);
-  const asset=assetProfitAttribution(mKey,prevKey);
-  const deltas={};
-  (ledger.months[mKey]?.flows||[]).forEach(f=>{
-    const value=flowCNY(f,mKey);
-    if(f.kind==="income") deltas["收入"]=(deltas["收入"]||0)+value;
-    else if(f.kind==="expense") deltas["支出"]=(deltas["支出"]||0)-value;
-    else if(f.kind==="valuation"){
-      const target=assetByFlow(ledger.months[mKey],f,"to");
-      // 市场重估已归入资产本月盈亏，不能再计入“其它贡献”。
-      if(!valuationContributesToPnl(target)) deltas["其它贡献"]=(deltas["其它贡献"]||0)+value*(ASSET_CLASSES[target?.cls]?.sign||1);
+
+function assetProfitAttribution(mKey,prevKey,positions=new Map()){
+  const m=ledger.months[mKey];
+  if(!m) return {m:mKey,rowPnl:{},entries:[],deltas:{},netDelta:0,isBaseline:true};
+  const previous=ledger.months[prevKey]||openingBaseline(mKey);
+  const entries=new Map(), rowPnl={}, deltas={};
+  let netDelta=0;
+  function addBalance(row,field,fxRates){
+    const {id}=row;
+    if(!entries.has(id)) entries.set(id,{id,events:[],pnl:0,pnlNative:0,income:0,incomeNative:0,
+      realized:0,realizedNative:0,estimated:false,incomplete:false});
+    const entry=entries.get(id);
+    const native=rowNative(row), cny=native*(fxRates[row.currency]??1);
+    const direction=field==="end"?1:-1;
+    const signed=direction*cny*ASSET_CLASSES[row.cls].sign;
+    entry[field]={row,native,cny};
+    entry.row=row;
+    entry.rate=fxRate(row.currency,mKey);
+    entry.pnl+=signed;
+    entry.pnlNative+=direction*native;
+    netDelta+=signed;
+  }
+  previous.balance.forEach(row=>addBalance(row,"start",previous.fxRates));
+  m.balance.forEach(row=>addBalance(row,"end",m.fxRates));
+
+  // 先扣除流水对余额的直接影响。持仓变动只换算一次，供成本和单价计算共用。
+  function offset(entry,native,cny){
+    entry.pnl-=cny;
+    entry.pnlNative-=native;
+  }
+  function contribute(name,value){
+    deltas[name]=(deltas[name]||0)+value;
+  }
+  for(const flow of m.flows){
+    const from=entries.get(flow.fromAssetId), to=entries.get(flow.toAssetId);
+    const amount=flowAmount(flow), value=flowCNY(flow,mKey);
+    if(flow.kind==="buy" || flow.kind==="sell" || flow.kind==="income"){
+      const income=flow.kind==="income", sell=flow.kind==="sell";
+      const holding=sell?from:to;
+      const direction=sell?-1:1;
+      const cny=direction*value;
+      const native=income?amount:direction*tradeInAssetCurrency(flow,value,holding.rate);
+      offset(holding,native,cny);
+      if(income) contribute("收入",value);
+      else offset(sell?to:from,-direction*amount,-cny);
+      if(holding.row.cls==="cash") continue;
+      if(income && holding.row.cls==="stock" && !incomeUsesQuantity(flow,holding.row)) continue;
+      const units=holding.row.cls==="stock"?direction*flow.qty:native;
+      holding.events.push({flow,units,native,cny});
+    }else if(flow.kind==="assetIncome"){
+      offset(to,amount,value);
+      from.income+=value;
+      from.incomeNative+=flow.holdingAmount??value/from.rate;
+    }else if(flow.kind==="expense"){
+      offset(from,-amount,-value);
+      contribute("支出",-value);
+    }else if(flow.kind==="transfer"){
+      offset(from,-amount,-value);
+      // 转入端以实际转出款为人民币成本，成交汇率与月末汇率的差额属于现金汇兑。
+      offset(to,flow.toAmount??amount,value);
+    }else if(flow.kind==="repay"){
+      offset(from,-amount,-value);
+      offset(to,-amount,value);
+      to.repay=(to.repay||0)+value;
+    }else if(flow.kind==="valuation"){
+      if(to.row.cls==="fund" || to.row.cls==="fixed") to.events.push({flow,units:amount});
+      if(to.row.cls==="fund") to.valuations=(to.valuations||0)+amount;
+      if(!valuationContributesToPnl(to.row)){
+        const signed=value*ASSET_CLASSES[to.row.cls].sign;
+        offset(to,amount,signed);
+        contribute("其它贡献",signed);
+      }
     }
-  });
-  asset.entries.forEach(({row,pnl})=>{
-    const group=contributionGroup(row);
-    deltas[group]=(deltas[group]||0)+pnl;
-  });
-  const opening=hasPrevious?monthTotals(prevKey):balanceTotals(openingBaseline(mKey).balance,ledger.months[mKey]?.fxRates);
-  const netDelta=monthTotals(mKey).net-opening.net;
+  }
+
+  for(const entry of entries.values()){
+    const {id,row}=entry;
+    if(row.cls==="liability"){
+      if(entry.pnl) contribute("其它贡献",entry.pnl);
+      entry.pnl=entry.pnlNative=0;
+    }else if(row.cls==="cash"){
+      entry.manualAdjustment=entry.pnlNative*entry.rate;
+      entry.fxImpact=entry.pnl-entry.manualAdjustment;
+    }else{
+      attributeHolding(entry,positions);
+    }
+    entry.pnl+=entry.income;
+    entry.pnlNative+=entry.incomeNative;
+    entry.realized+=entry.income;
+    entry.realizedNative+=entry.incomeNative;
+    entry.unrealized=entry.pnl-entry.realized;
+    rowPnl[id]=entry.pnl;
+    if(row.cls!=="liability") contribute(contributionGroup(row),entry.pnl);
+  }
+  return {m:mKey,rowPnl,entries:[...entries.values()],deltas,netDelta,isBaseline:!ledger.months[prevKey]};
+}
+
+function profitAttribution(mKey,prevKey,positions){
+  const asset=assetProfitAttribution(mKey,prevKey,positions);
+  const {deltas,netDelta}=asset;
   const explained=Object.values(deltas).reduce((sum,value)=>sum+value,0);
   const residual=netDelta-explained;
   if(Math.abs(residual)>0.01) deltas["未解释调整"]=residual;
-  return {m:mKey,deltas,netDelta,isBaseline:!hasPrevious};
+  return asset;
 }
 
+function periodAttributions(keys){
+  const positions=new Map();
+  const previous=previousAvailableMonthKey(keys[0]);
+  return keys.map((key,index)=>profitAttribution(key,keys[index-1]||previous,positions));
+}
 
 // ================= 趋势区 =================
 let trendState={win:"all", from:null, to:null};
@@ -118,18 +261,39 @@ function trendMonthKeys(){
   const all=monthKeys();
   if(!all.length) return [];
   if(trendState.win==="12") return all.slice(-12);
-  if(trendState.win==="ytd"){ const y=new Date().getFullYear()+"-01"; return all.filter(k=>k>=y); }
+  if(trendState.win==="ytd"){
+    const today=new Date(), year=today.getFullYear();
+    const current=year+"-"+String(today.getMonth()+1).padStart(2,"0");
+    return all.filter(key=>key>=year+"-01" && key<=current);
+  }
   if(trendState.win==="custom" && trendState.from && trendState.to)
     return all.filter(k=>k>=trendState.from && k<=trendState.to);
   return all;
 }
 function palette(i){ const c=["#2e6f4e","#b8923f","#2f4858","#a6392f","#7d5ba6","#3d7ea6","#c77b3a","#6b8e3d","#9c5a4a","#5a6b8c"]; return c[i%c.length]; }
 function renderTrend(){
-  if(!ledger){ $("trendSummary").innerHTML=""; $("trendCharts").innerHTML=""; return; }
   const keys=trendMonthKeys();
-  if(keys.length<1){ $("trendSummary").innerHTML=`<div class="mut">暂无数据</div>`; $("trendCharts").innerHTML=""; return; }
+  const details=$("trendDetails"), body=$("trendDetailsBody");
+  body.innerHTML="";
+  details.ontoggle=null;
+  details.hidden=!keys.length;
+  if(!keys.length){
+    $("trendSummary").innerHTML=ledger?`<div class="mut">暂无数据</div>`:"";
+    $("trendCharts").innerHTML="";
+    window.__profitHover=null;
+    details.open=false;
+    return;
+  }
+  const months=periodAttributions(keys);
   renderTrendSummary(keys);
-  $("trendCharts").innerHTML = profitChart(keys) + stackedChart(keys);
+  $("trendCharts").innerHTML=profitChart(keys,months);
+  // 首次展开时复用图表的计算结果，切换日期或账本后才需要重绘。
+  function updateDetails(){
+    details.querySelector(".details-action").textContent=details.open?"收起详情":"查看详情";
+    if(details.open && !body.firstChild) renderTrendDetails(keys,months);
+  }
+  details.ontoggle=updateDetails;
+  updateDetails();
 }
 // 趋势图悬停 tooltip
 document.addEventListener("mouseover", e=>{
@@ -167,12 +331,6 @@ document.addEventListener("mouseout", e=>{
   if(tip) tip.style.display="none"; if(line) line.style.display="none";
 });
 
-function periodOpeningTotals(firstKey){
-  const allKeys=monthKeys(), firstIdx=allKeys.indexOf(firstKey);
-  if(firstIdx>0) return monthTotals(allKeys[firstIdx-1]);
-  const opening=openingBaseline(firstKey);
-  return balanceTotals(opening.balance,opening.fxRates);
-}
 function renderTrendSummary(keys){
   // 窗口从账本首月开始时，直接使用显式期初快照。
   const base=periodOpeningTotals(keys[0]), last=monthTotals(keys[keys.length-1]);
@@ -215,61 +373,183 @@ function smoothPath(pts){
   }
   return d;
 }
-// 资产规模按月展示变动值；窗口首月仍相较其真实上月，整个账本首月记为 0。
-function stackedChart(keys){
-  const allKeys=monthKeys();
-  const groupSet={};
-  const data=keys.map(k=>{
-    const priorIndex=allKeys.indexOf(k)-1;
-    const prevKey=priorIndex>=0?allKeys[priorIndex]:null;
-    const groups=monthGroupTotals(k), prevGroups=prevKey?monthGroupTotals(prevKey):{};
-    Object.keys(groups).forEach(n=>groupSet[n]=true);
-    Object.keys(prevGroups).forEach(n=>groupSet[n]=true);
-    return {m:k,groups,prevGroups,isBaseline:!prevKey};
-  });
-  const gNames=Object.keys(groupSet).sort((a,b)=>{
-    const last=data[data.length-1].groups;
-    return Math.abs(last[b]||0)-Math.abs(last[a]||0);
-  });
-  data.forEach(d=>{
-    d.deltas={};
-    const baselineGroups=d.isBaseline?balanceGroupTotals(openingBaseline(d.m).balance,d.m):d.prevGroups;
-    gNames.forEach(gn=>d.deltas[gn]=(d.groups[gn]||0)-(baselineGroups[gn]||0));
-  });
-  const changeCell=value=>{
-    const tone=value>0?"pos":value<0?"neg":"zero";
-    return `<span class="amount change-cell ${tone}">${value>0?"+":""}${fmtTrend(value)}</span>`;
+// 期初、期末按各自分组和汇率入账，期间收益按发生月分组，与趋势图一致。
+function periodProfitDetails(keys,months=periodAttributions(keys)){
+  const groups=new Map(), loans=new Map(), prices=new Map();
+  const cashCategories={income:new Map(),expense:new Map()};
+  const empty=()=>({start:0,end:0,pnl:0,realized:0});
+  function assetPrices(id){
+    if(!prices.has(id)) prices.set(id,{});
+    return prices.get(id);
+  }
+  function asset(row){
+    const group=contributionGroup(row);
+    if(!groups.has(group)) groups.set(group,new Map());
+    const rows=groups.get(group);
+    if(!rows.has(row.id)) rows.set(row.id,{row,native:empty(),cny:empty(),estimated:false,incomplete:false});
+    const item=rows.get(row.id);
+    item.row=row;
+    return item;
+  }
+  function loan(row){
+    if(!loans.has(row.id)) loans.set(row.id,{row,start:0,end:0,repay:0});
+    return loans.get(row.id);
+  }
+  function boundary(field,{row,native,cny}){
+    const item=asset(row);
+    item.native[field]=native;
+    item.cny[field]=cny;
+    if(row.cls==="stock" && row.qty){
+      const range=assetPrices(row.id);
+      range[field==="start"?"direction":"endDirection"]=Math.sign(row.qty);
+      if(Number.isFinite(row.price)&&row.price>=0) range[field]=row.price;
+    }
+  }
+  for(const {m:key,entries} of months){
+    const first=key===keys[0], last=key===keys.at(-1);
+    for(const flow of ledger.months[key].flows){
+      const categories=cashCategories[flow.kind];
+      if(!categories) continue;
+      const name=flow.subcat||"未分类";
+      categories.set(name,(categories.get(name)||0)+flowCNY(flow,key));
+    }
+    for(const entry of entries){
+      const {row}=entry;
+      if(row.cls==="cash") continue;
+      if(row.cls==="liability"){
+        const debt=loan(row);
+        if(first) debt.start=entry.start?.cny||0;
+        if(last) debt.end=entry.end?.cny||0;
+        debt.repay+=entry.repay||0;
+        continue;
+      }
+      if(first && entry.start) boundary("start",entry.start);
+      if(last && entry.end) boundary("end",entry.end);
+      const item=asset(row);
+      if(entry.firstTrade){
+        const range=assetPrices(row.id);
+        range.firstTrade ||= entry.firstTrade;
+        range.lastTrade=entry.lastTrade;
+      }
+      if(entry.fundPrice?.observed){
+        const range=assetPrices(row.id);
+        range.factor=(range.factor??1)*entry.fundPrice.factor;
+        range.estimated ||= entry.fundPrice.estimated;
+        range.insufficient ||= entry.fundPrice.insufficient;
+      }
+      item.cny.pnl+=entry.pnl;
+      item.native.pnl+=entry.pnlNative;
+      item.cny.realized+=entry.realized;
+      item.native.realized+=entry.realizedNative;
+      item.estimated ||= entry.estimated;
+      item.estimatedNative ||= entry.estimatedNative;
+      item.incomplete ||= entry.incomplete;
+    }
+  }
+  return {groups,loans,cashCategories,prices};
+}
+
+function priceChangeCell(row,range={}){
+  let change=null, title="此类资产仅记录市值，无法计算单价变化";
+  if(row.cls==="fund"){
+    title="根据市值及申赎金额，按申赎时估值比例推算单价变化";
+    if(range.estimated) title+="，未记录的估值差额按可用月度市值估算";
+    if(range.factor!=null&&!range.insufficient) change=(range.factor-1)*100;
+  }else if(row.cls==="stock"){
+    const {start,end,firstTrade}=range;
+    // 区间内只有一个价格观测点时，不能把同一笔成交当作两个端点。
+    const lastTrade=start==null&&end==null&&range.lastTrade===firstTrade?null:range.lastTrade;
+    const opening=start??firstTrade?.price;
+    const closing=end??lastTrade?.price;
+    const direction=range.direction||firstTrade?.direction||range.endDirection||1;
+    const startLabel=start!=null?"期初":firstTrade?"首笔成交":"期初无价格";
+    const endLabel=end!=null?"期末":lastTrade?"末笔成交":"期末无价格";
+    if(opening>0&&closing!=null) change=(closing/opening-1)*100*direction;
+    title=`${startLabel} ${fmtPrice(opening)} → ${endLabel} ${fmtPrice(closing)} ${row.currency||"CNY"}${direction<0?" · 空头方向":""}`;
+  }
+  if(change!=null) change=Number(change.toFixed(2));
+  const tone=change>0?"pos":change<0?"neg":"mut";
+  const pct=change!=null?`${range.estimated?"≈":""}${change>0?"+":""}${change.toFixed(2)}%`:"—";
+  return `<td class="detail-price-change" title="${escapeAttr(title)}"><span class="num ${tone}">${pct}</span></td>`;
+}
+
+function profitDetailValue(value,signed=false,currency="CNY",display=roundedMoney(value)){
+  const tone=display<0?"neg":signed&&display>0?"pos":"";
+  const formatter=n=>(signed&&n>0?"+":"")+fmtMoney(n);
+  return `<span class="num ${tone}" title="${fmtFull(value)} ${escapeAttr(currency)}">${moneyCell(display,currency,formatter)}</span>`;
+}
+
+function renderTrendDetails(keys,months){
+  if(!keys.length) return;
+  const {groups,loans,cashCategories,prices}=periodProfitDetails(keys,months);
+  const emptyTotals={start:0,end:0,pnl:0,realized:0,estimated:false,incomplete:false};
+  const totals={...emptyTotals};
+  function addTotals(target,item){
+    for(const field of ["start","end","pnl","realized"]) target[field]+=item[field];
+    target.estimated ||= item.estimated;
+    target.incomplete ||= item.incomplete;
+  }
+  function assetCells({start,end,pnl,realized,estimated,incomplete},currency="CNY",priceCell='<td class="detail-price-change">—</td>'){
+    // 显示到整数，尾差归入持仓收益，悬停仍展示原始精度。
+    const holding=roundedMoney(pnl)-roundedMoney(realized);
+    return `<td>${profitDetailValue(start,false,currency)}</td><td>${profitDetailValue(end,false,currency)}</td>${priceCell}<td>${profitDetailValue(pnl,true,currency)}</td>
+      <td>${estimated?"≈":""}${profitDetailValue(realized,true,currency)}${incomplete?"*":""}</td>
+      <td>${incomplete?"—":profitDetailValue(pnl-realized,true,currency,holding)}</td>`;
+  }
+  const projectCell=({name,account})=>{
+    const label=account?`${name} · ${account}`:name;
+    return `<th scope="row"><span class="profit-detail-project" title="${escapeAttr(label)}">${escapeHTML(name)}${account?`<small> · ${escapeHTML(account)}</small>`:""}</span></th>`;
   };
-  const rows=data.map(d=>`<tr><td class="num">${d.m}</td>${gNames.map(gn=>`<td>${changeCell(d.deltas[gn])}</td>`).join("")}</tr>`).join("");
-  const firstOpening=data[0].isBaseline?openingBaseline(keys[0]):null;
-  const openingGroups=data[0].isBaseline ? balanceGroupTotals(firstOpening.balance,keys[0]) : data[0].prevGroups;
-  const openingMonthTotals=periodOpeningTotals(keys[0]), openingAssets=openingMonthTotals.assets, openingLiabs=Math.abs(openingMonthTotals.liab);
-  const openingTotals=gNames.map(gn=>{
-    const value=openingGroups[gn]||0;
-    const denominator=value<0?openingLiabs:openingAssets;
-    const share=denominator?Math.abs(value)/denominator*100:0;
-    return `<td><div class="trend-total"><span class="amount ${value>0?"pos":value<0?"neg":""}">${value>0?"+":""}${fmtTrend(value)}</span><small>${share.toFixed(1)}% ${value<0?"总负债":"总资产"}</small></div></td>`;
+  let hasEstimate=false;
+  const assetRows=[...groups].map(([group,rows])=>{
+    const subtotal={...emptyTotals};
+    const contents=[...rows.values()].sort((a,b)=>a.row.name.localeCompare(b.row.name,"zh-CN")).map(item=>{
+      const {row,native,cny,estimated,incomplete}=item;
+      addTotals(subtotal,{...cny,estimated,incomplete});
+      const approximate=estimated||item.estimatedNative;
+      hasEstimate ||= approximate;
+      return `<tr>${projectCell(row)}${assetCells({...native,estimated:approximate,incomplete},row.currency||"CNY",priceChangeCell(row,prices.get(row.id)))}</tr>`;
+    }).join("");
+    addTotals(totals,subtotal);
+    return `<tbody><tr class="detail-subtotal"><th scope="row">${escapeHTML(contributionLabel(group))}小计</th>${assetCells(subtotal)}</tr>${contents}</tbody>`;
   }).join("");
-  const finalGroups=data[data.length-1].groups;
-  const finalMonthTotals=monthTotals(keys[keys.length-1]), finalAssets=finalMonthTotals.assets, finalLiabs=Math.abs(finalMonthTotals.liab);
-  const totals=gNames.map(gn=>{
-    const value=finalGroups[gn]||0;
-    const denominator=value<0?finalLiabs:finalAssets;
-    const share=denominator?Math.abs(value)/denominator*100:0;
-    return `<td><div class="trend-total"><span class="amount ${value>0?"pos":value<0?"neg":""}">${value>0?"+":""}${fmtTrend(value)}</span><small>${share.toFixed(1)}% ${value<0?"总负债":"总资产"}</small></div></td>`;
+  const assetTable=groups.size?`<div class="detail-table-wrap" tabindex="0" role="region" aria-label="投资盈亏"><table class="profit-detail-table">
+    <thead><tr><th scope="col">项目</th><th scope="col">期初</th><th scope="col">期末</th><th scope="col" title="持仓方向的单价涨跌幅，基金按估值及申赎比例推算">单价变化</th><th scope="col">区间收益</th><th scope="col">已实现收益</th><th scope="col">持仓收益</th></tr></thead>
+    ${assetRows}<tfoot><tr><th scope="row">投资合计</th>${assetCells(totals)}</tr></tfoot></table></div>`:`<p class="hint">该区间暂无投资数据。</p>`;
+  const loanTotals={start:0,end:0,repay:0};
+  const loanCells=item=>["start","end","repay"].map(field=>`<td>${profitDetailValue(item[field])}</td>`).join("");
+  const loanRows=[...loans.values()].map(item=>{
+    for(const field of ["start","end","repay"]) loanTotals[field]+=item[field];
+    return `<tr>${projectCell(item.row)}${loanCells(item)}</tr>`;
   }).join("");
-  const heads=gNames.map((gn,gi)=>`<th><span class="group-head"><i style="background:${palette(gi)}"></i>${escapeHTML(gn)}</span></th>`).join("");
-  return `<div class="chart-block"><div class="chart-title">资产规模趋势</div>
-    <div class="hint">单元格为相较上月的期末规模变动；期初和期末汇总中，资产占比以总资产为分母，负债占比以总负债为分母。</div>
-    <div class="trend-table-wrap"><table class="trend-table"><thead><tr><th>月份</th>${heads}</tr></thead>
-      <tbody><tr class="trend-opening-row"><td>期初汇总</td>${openingTotals}</tr>${rows}<tr class="trend-total-row"><td>期末汇总</td>${totals}</tr></tbody></table></div>
-  </div>`;
+  const loanTable=loans.size?`<div class="detail-table-wrap detail-loans"><table class="profit-detail-table detail-cash-table" aria-label="负债与还款">
+    <thead><tr><th scope="col">负债与还款</th><th scope="col">期初欠款</th><th scope="col">期末欠款</th><th scope="col">区间已还本金</th></tr></thead>
+    <tbody>${loanRows}</tbody><tfoot><tr><th scope="row">合计</th>${loanCells(loanTotals)}</tr></tfoot></table></div>
+    <p class="hint">本金还款单列。利息可通过支出流水归类。</p>`:"";
+  const categoryTable=(kind,label)=>{
+    const categories=[...cashCategories[kind]].sort(([a],[b])=>a.localeCompare(b,"zh-CN"));
+    const sign=kind==="expense"?-1:1;
+    const total=categories.reduce((sum,[,value])=>sum+value,0)*sign;
+    const rows=categories.map(([name,value])=>`<tr><th scope="row">${escapeHTML(name)}</th><td>${profitDetailValue(value*sign,true)}</td></tr>`).join("");
+    return `<div class="detail-table-wrap"><table class="profit-detail-table detail-cash-table" aria-label="${label}分类">
+      <thead><tr><th scope="col">${label}分类</th><th scope="col">金额</th></tr></thead>
+      <tbody>${rows||`<tr><td colspan="2">暂无${label}</td></tr>`}</tbody>
+      <tfoot><tr><th scope="row">${label}合计</th><td>${profitDetailValue(total,true)}</td></tr></tfoot>
+    </table></div>`;
+  };
+  const range=keys.length===1?keys[0]:`${keys[0]} 至 ${keys[keys.length-1]}`;
+  $("trendDetailsBody").innerHTML=`<p class="hint">${range} · 投资项目显示原币。人民币小计和合计按期初、期末各自汇率折算余额，流水按当月汇率折算。单价变化按持仓方向计算，区间收益含资产收益。账本首月取期初快照。</p>
+    ${assetTable}
+    ${hasEstimate?`<p class="hint">≈ 缺少成本时按所选区间的期初价格和汇率估算。按金额记账的资产以期初市值为成本，按赎回前的市值比例分摊。</p>`:""}
+    ${totals.incomplete?`<p class="hint">* 部分卖出缺少成本或可用的期初价格。已实现收益显示可计算的部分，持仓收益以「—」表示。</p>`:""}
+    ${loanTable}
+    <div class="detail-cash-grid">${categoryTable("income","收入")}${categoryTable("expense","支出")}</div>`;
 }
 function compactProfitContributions(rawNames,rawData,maxVisible=6){
   const totals={};
   rawData.forEach(d=>rawNames.forEach(name=>totals[name]=(totals[name]||0)+(d.deltas[name]||0)));
   const pinned=["收入","支出"].filter(name=>Math.abs(totals[name]||0)>0.01);
-  const remaining=rawNames.filter(name=>!pinned.includes(name)&&Math.abs(totals[name]||0)>0.01)
+  const remaining=rawNames.filter(name=>name!=="其它贡献"&&!pinned.includes(name)&&Math.abs(totals[name]||0)>0.01)
     .sort((a,b)=>Math.abs(totals[b])-Math.abs(totals[a]));
   const kept=[...pinned,...remaining.slice(0,Math.max(0,maxVisible-pinned.length))];
   const hidden=rawNames.filter(name=>!kept.includes(name));
@@ -277,17 +557,17 @@ function compactProfitContributions(rawNames,rawData,maxVisible=6){
     const deltas={};
     kept.forEach(name=>deltas[name]=d.deltas[name]||0);
     const other=hidden.reduce((sum,name)=>sum+(d.deltas[name]||0),0);
-    if(Math.abs(other)>0.01) deltas["其他贡献"]=other;
-    return {...d,deltas};
+    if(Math.abs(other)>0.01) deltas["其它贡献"]=other;
+    return {m:d.m,netDelta:d.netDelta,deltas};
   });
   const names=[...kept];
-  if(data.some(d=>Math.abs(d.deltas["其他贡献"]||0)>0.01)) names.push("其他贡献");
+  if(data.some(d=>Math.abs(d.deltas["其它贡献"]||0)>0.01)) names.push("其它贡献");
   return {names,data};
 }
 function profitColor(name,index){
   if(name==="收入") return "var(--green)";
   if(name==="支出") return "var(--red)";
-  if(name==="其他贡献"||name==="未解释调整") return "var(--muted)";
+  if(name==="其它贡献"||name==="未解释调整") return "var(--muted)";
   return palette(index);
 }
 function profitSummaryCards(names,data,colorFor){
@@ -298,24 +578,16 @@ function profitSummaryCards(names,data,colorFor){
   if(!rows.length) return "";
   const cards=rows.map(([name,value])=>{
     const tone=value>0?"pos":value<0?"neg":"neutral";
-    const label=name.startsWith("资产·")?name.slice(3):name;
+    const label=contributionLabel(name);
     const index=names.indexOf(name);
     return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value)}</div></div>`;
   }).join("");
   return `<div class="profit-summary"><div class="cards">${cards}</div></div>`;
 }
 // 净资产盈亏归因：投资分组按期末价值变化扣除买入成本、加回卖出成交额和资产收益。
-function profitChart(keys){
+function profitChart(keys,rawData=periodAttributions(keys)){
   const W=Math.max(520,keys.length*72), H=160, PL=8, PR=8, PT=14, PB=22;
-  const allKeys=monthKeys(), categorySet={};
-  const rawData=keys.map((k,index)=>{
-    const priorIndex=allKeys.indexOf(k)-1;
-    const prevKey=index>0?keys[index-1]:(priorIndex>=0?allKeys[priorIndex]:null);
-    const d=profitAttribution(k,prevKey);
-    Object.keys(d.deltas).forEach(name=>categorySet[name]=true);
-    return d;
-  });
-  const rawNames=Object.keys(categorySet);
+  const rawNames=[...new Set(rawData.flatMap(month=>Object.keys(month.deltas)))];
   const compact=compactProfitContributions(rawNames,rawData);
   const names=compact.names, data=compact.data;
   const colorFor=profitColor;

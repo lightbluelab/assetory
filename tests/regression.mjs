@@ -33,17 +33,25 @@ const functionSource=(text,name,nextName)=>{
   assert.equal(typeof listeners.beforeunload,"function");
 }
 
-// 首月使用 openingBaseline；非首月继续使用真实前月期末。
-{
-  const trends=source("src/js/trends.js");
-  const code=functionSource(trends,"periodOpeningTotals","renderTrendSummary");
-  const calls=[];
-  const context={monthKeys:()=>["2026-01","2026-02"],monthTotals:key=>({net:key==="2026-01"?100:200}),openingBaseline:key=>{calls.push(key);return {balance:[{value:40}],fxRates:{CNY:1}};},balanceTotals:()=>({net:40})};
-  vm.createContext(context); vm.runInContext(code,context);
-  assert.equal(vm.runInContext(`periodOpeningTotals("2026-01").net`,context),40);
-  assert.deepEqual(calls,["2026-01"]);
-  assert.equal(vm.runInContext(`periodOpeningTotals("2026-02").net`,context),100);
+// 在独立账本中调用真实的交易、月度和区间计算，避免测试重复实现计算逻辑。
+function checkTrends(test){
+  const dummy={addEventListener(){}};
+  const context={assert,source,structuredClone,document:{addEventListener(){},getElementById:()=>dummy},window:{}};
+  const modules=["core","transactions","trends"].map(name=>source(`src/js/${name}.js`));
+  vm.runInNewContext([...modules,`(${test})();`].join("\n"),context);
 }
+
+// 首月用显式快照，跨缺失月份用前一个实际月末。今年至今排除未来月份。
+checkTrends(()=>{
+  const cash={id:"c",cls:"cash",currency:"CNY",value:100};
+  ledger={months:{"2026-01":{balance:[cash],opening:[{...cash,value:40}],fxRates:{CNY:1}}}};
+  assert.equal(periodOpeningTotals("2026-01").net,40);
+  assert.equal(periodOpeningTotals("2026-03").net,100);
+  const year=new Date().getFullYear();
+  ledger.months={[year+"-01"]:{},[year+1+"-01"]:{}};
+  trendState.win="ytd";
+  assert.deepEqual(trendMonthKeys(),[year+"-01"]);
+});
 
 // 允许恰好归零和从零开空；禁止一笔交易穿过零仓。
 {
@@ -116,43 +124,243 @@ const functionSource=(text,name,nextName)=>{
 
 // 趋势与月面板统一使用显式期初和上一个实际存在月份。
 {
-  const core=source("src/js/core.js"), trends=source("src/js/trends.js"), ui=source("src/js/ui.js");
+  const trends=source("src/js/trends.js"), ui=source("src/js/ui.js");
   assert.match(trends,/const balance=\(m\?\.opening\|\|\[\]\)/);
-  assert.match(trends,/balanceGroupTotals\(firstOpening\.balance,keys\[0\]\)/);
+  assert.doesNotMatch(trends,/stackedChart|资产规模趋势/);
   assert.match(ui,/const prevKey=previousAvailableMonthKey\(activeMonth\)/);
   assert.doesNotMatch(ui,/const pnlPrevKey=/);
   assert.doesNotMatch(trends,/trendHiddenGroups|__stackHover|__cashHover|cash-hover-col|grp-toggle/);
   assert.doesNotMatch(source("src/js/transactions.js"),/opened=|childValuationAdjustments/);
-  const previous=functionSource(core,"previousAvailableMonthKey","cashFlowTotals");
-  const context={monthKeys:()=>["2026-01","2026-03"]}; vm.createContext(context); vm.runInContext(previous,context);
-  assert.equal(vm.runInContext('previousAvailableMonthKey("2026-03")',context),"2026-01");
 }
 
-// 市场型估值计入资产本月盈亏，且整体归因不再额外记入“其它贡献”。
-{
-  const trends=source("src/js/trends.js");
-  const assetCode=functionSource(trends,"assetProfitAttribution","profitAttribution");
-  const profitCode=functionSource(trends,"profitAttribution","renderTrend");
-  const fund={id:"fund",cls:"fund",group:"基金",currency:"CNY",value:120};
-  const valuation={kind:"valuation",toAssetId:"fund",amount:20,currency:"CNY"};
-  const months={"2026-01":{balance:[{...fund,value:100}],opening:[{...fund,value:100}],flows:[],fxRates:{CNY:1}},"2026-02":{balance:[fund],flows:[valuation],fxRates:{CNY:1}}};
-  const context={
-    ledger:{months}, flowCNY:flow=>flow.amount, flowAmount:flow=>flow.amount, fxRate:()=>1,
-    assetByFlow:(month,flow)=>month.balance.find(row=>row.id===flow.toAssetId),
-    rowNative:row=>row.value, rowCNY:row=>row.value,
-    ASSET_CLASSES:{fund:{sign:1,valuation:{treatment:"marketPnl"}}},
-    valuationContributesToPnl:row=>row?.cls==="fund",
-    openingBaseline:key=>({balance:months[key].opening,fxRates:{CNY:1}}),
-    monthTotals:key=>({net:months[key].balance.reduce((sum,row)=>sum+row.value,0)}), balanceTotals:balance=>({net:balance.reduce((sum,row)=>sum+row.value,0)}),
-    contributionGroup:row=>row.group, Math, Map, Set
+// 演示账本二月转出 14,000 元，到账 1,950 美元，月末折合 14,001 元。
+checkTrends(()=>{
+  ledger=loadLedger(JSON.parse(source("assetory-demo-ledger.json")));
+  const before=JSON.stringify(ledger);
+  for(const month of periodAttributions(monthKeys())){
+    assert.equal(month.deltas["未解释调整"],undefined);
+    const opening=periodOpeningTotals(month.m);
+    assert.ok(Math.abs(month.netDelta-(monthTotals(month.m).net-opening.net))<1e-6);
+    if(month.m==="2026-02"){
+      const usd=month.entries.find(entry=>entry.id==="cash-usd");
+      assert.equal(usd.fxImpact,45); // 原有持仓汇兑 44 元，加上本次换汇的 1 元。
+      assert.equal(usd.manualAdjustment,0);
+    }
+  }
+  assert.equal(JSON.stringify(ledger),before);
+});
+
+// 区间明细复用月度归因，合并交易盈亏和资产收益，单列收支与贷款。
+checkTrends(()=>{
+  const asset={id:"s",name:"股票",group:"美股",cls:"stock",currency:"USD",account:"证券账户",qty:2,price:10};
+  const cash={id:"c",name:"测试现金账户",cls:"cash",currency:"CNY",value:100};
+  const loan={id:"l",name:"房贷",group:"房贷",cls:"liability",currency:"CNY",value:100.5};
+  const dormant={id:"fund",name:"基金",cls:"fund",currency:"CNY",value:40};
+  ledger={months:{
+    "2026-01":{opening:[{...asset,qty:1},cash,loan],balance:[asset,cash,loan],flows:[],fxRates:{USD:7}},
+    "2026-03":{balance:[{...asset,qty:1,price:12},{...cash,value:176},dormant,loan],fxRates:{USD:8},flows:[
+      {kind:"sell",fromAssetId:"s",toAssetId:"c",amount:72,currency:"CNY",realizedPnlCNY:16},
+      {kind:"assetIncome",fromAssetId:"s",toAssetId:"c",amount:4,currency:"CNY"},
+      {kind:"income",toAssetId:"c",amount:10,currency:"USD",subcat:"工资"},
+      {kind:"expense",fromAssetId:"c",amount:80,currency:"CNY",subcat:"生活"}
+    ]},
+    "2026-04":{balance:[{...asset,group:"中概股",qty:0,price:13},{...cash,value:248},{...loan,value:70.5}],fxRates:{USD:8},flows:[
+      {kind:"sell",fromAssetId:"s",toAssetId:"c",qty:1,amount:104,currency:"CNY"},
+      {kind:"expense",fromAssetId:"c",amount:2,currency:"CNY"},
+      {kind:"expense",fromAssetId:"c",amount:5,currency:"CNY",subcat:"生活"},
+      {kind:"repay",fromAssetId:"c",toAssetId:"l",amount:30,currency:"CNY"}
+    ]}
+  }};
+  const march=periodProfitDetails(["2026-03"]), item=march.groups.get("资产·美股").get("s");
+  assert.deepEqual(item.native,{start:20,end:12,pnl:1.5,realized:2.5});
+  assert.deepEqual(item.cny,{start:140,end:96,pnl:32,realized:20});
+  const monthly=assetProfitAttribution("2026-03","2026-01").entries.find(entry=>entry.id==="s");
+  assert.deepEqual([monthly.pnl,monthly.realized,monthly.unrealized],[32,20,12]);
+  assert.deepEqual(march.prices.get("s"),{start:10,direction:1,end:12,endDirection:1});
+  assert.match(priceChangeCell(item.row,march.prices.get("s")),/期初 10[.]00 → 期末 12[.]00 USD.*[+]20[.]00%/s);
+  assert.deepEqual([...march.cashCategories.income],[["工资",80]]);
+  assert.deepEqual([...march.cashCategories.expense],[["生活",80]]);
+  const range=periodProfitDetails(["2026-03","2026-04"]);
+  const stock=range.groups.get("资产·美股").get("s"), fund=range.groups.get("资产·基金").get("fund");
+  const regrouped=range.groups.get("资产·中概股").get("s");
+  assert.deepEqual(stock.cny,{start:140,end:0,pnl:32,realized:20});
+  assert.deepEqual(regrouped.cny,{start:0,end:0,pnl:8,realized:34});
+  assert.deepEqual(regrouped.native,{start:0,end:0,pnl:1,realized:3});
+  assert.equal(regrouped.estimated,true);
+  assert.equal(regrouped.incomplete,false);
+  const april=periodProfitDetails(["2026-04"]).groups.get("资产·中概股").get("s");
+  assert.equal(april.native.pnl,1);
+  assert.equal(april.native.realized,1);
+  assert.equal(range.groups.has("负债·房贷"),false);
+  const {start,end,repay}=range.loans.get("l");
+  assert.deepEqual([start,end,repay],[100.5,70.5,30]);
+  assert.equal(assetProfitAttribution("2026-04","2026-03").rowPnl.l,0);
+  assert.equal(range.groups.has("资产·现金"),false);
+  assert.deepEqual([fund.native.start,fund.native.end],[0,0]);
+  assert.deepEqual([...range.cashCategories.expense],[["生活",85],["未分类",2]]);
+  renderTrendDetails(["2026-03","2026-04"]);
+  const html=$("trendDetailsBody").innerHTML;
+  assert.match(html,/美股小计/);
+  assert.match(html,/中概股小计/);
+  assert.match(html,/期初<.*期末<.*单价变化<.*区间收益</s);
+  assert.doesNotMatch(html,/交易总额/);
+  assert.match(html,/期初 10[.]00 → 末笔成交 13[.]00 USD.*[+]30[.]00%/s);
+  assert.match(html,/根据市值及申赎金额，按申赎时估值比例推算单价变化/);
+  assert.match(html,/负债与还款.*区间已还本金.*房贷/s);
+  assert.ok(html.includes('<span>101</span><span class="currency-code">CNY</span>'));
+  assert.ok(html.includes('<span>20</span><span class="currency-code">USD</span>'));
+  assert.ok(html.includes('<span>+20</span><span class="currency-code">CNY</span>'));
+  assert.ok(html.includes('title="股票 · 证券账户">股票<small> · 证券账户</small>'));
+  assert.doesNotMatch(html,/测试现金账户|资产收益 [<]| · 交易/);
+  const categories=html.slice(html.indexOf('<div class="detail-cash-grid">'));
+  assert.match(categories,/收入分类.*工资.*[+]80<.*收入合计/s);
+  assert.match(categories,/支出分类.*生活.*-85<.*支出合计.*-87</s);
+  assert.match(html,/按所选区间的期初价格和汇率估算/);
+  assert.doesNotMatch(html,/部分卖出缺少成本或可用的期初价格/);
+  assert.equal(periodProfitDetails(["2026-01"]).groups.get("资产·美股").get("s").cny.start,70);
+
+  const sale=ledger.months["2026-04"].flows[0];
+  sale.costReductionCNY=90;
+  const knownCost=periodProfitDetails(["2026-04"]).groups.get("资产·中概股").get("s");
+  assert.deepEqual([knownCost.cny.realized,knownCost.estimated,knownCost.incomplete],[14,false,false]);
+  // 人民币成本已知，原币按期初价估算，清仓后不留下汇兑差额。
+  assert.equal(knownCost.native.realized,1);
+  assert.equal(knownCost.estimatedNative,true);
+  delete sale.costReductionCNY;
+  delete sale.qty;
+  const missingQuantity=periodProfitDetails(["2026-04"]).groups.get("资产·中概股").get("s");
+  assert.equal(missingQuantity.incomplete,true);
+});
+
+// 空头以负持仓计价，区间期初已有空仓按期初市值计算回补差额。
+checkTrends(()=>{
+  const stock={id:"s",name:"空头",group:"美股",cls:"stock",currency:"USD",qty:0,price:100};
+  const cash={id:"c",name:"现金",cls:"cash",currency:"USD",value:0};
+  const balance=(qty,price,value)=>[{...stock,qty,price},{...cash,value}];
+  ledger={months:{
+    "2026-01":{opening:[stock,cash],balance:balance(-10,90,1000),fxRates:{USD:7},flows:[
+      {kind:"sell",fromAssetId:"s",toAssetId:"c",qty:10,price:100,amount:1000,currency:"USD"}
+    ]},
+    "2026-02":{balance:balance(-6,70,680),fxRates:{USD:8},flows:[
+      {kind:"buy",fromAssetId:"c",toAssetId:"s",qty:4,price:80,amount:320,currency:"USD",realizedPnlCNY:240}
+    ]},
+    "2026-03":{balance:balance(0,110,80),fxRates:{USD:8},flows:[
+      {kind:"buy",fromAssetId:"c",toAssetId:"s",qty:6,price:100,amount:600,currency:"USD"}
+    ]}
+  }};
+  const pnl=(...keys)=>periodProfitDetails(keys).groups.get("资产·美股").get("s");
+  const jan=pnl("2026-01");
+  assert.deepEqual(jan.native,{start:0,end:-900,pnl:100,realized:0});
+  assert.equal(jan.incomplete,false);
+  const quote=keys=>periodProfitDetails(keys).prices.get("s");
+  assert.match(priceChangeCell(stock,quote(["2026-01"])),/首笔成交 100[.]00 → 期末 90[.]00 USD.*[+]10[.]00%/s);
+  const feb=pnl("2026-02");
+  assert.deepEqual(feb.native,{start:-900,end:-420,pnl:160,realized:40});
+  assert.deepEqual(feb.cny,{start:-6300,end:-3360,pnl:380,realized:-40});
+  const march=pnl("2026-03");
+  assert.deepEqual(march.native,{start:-420,end:0,pnl:-180,realized:-180});
+  assert.match(priceChangeCell(stock,quote(["2026-03"])),/期初 70[.]00 → 末笔成交 100[.]00 USD.*-42[.]86%/s);
+  const all=pnl("2026-01","2026-02","2026-03");
+  assert.deepEqual(all.native,{start:0,end:0,pnl:80,realized:80});
+  assert.deepEqual(all.cny,{start:0,end:0,pnl:-360,realized:-360});
+  // 旧账本使用负卖出回补，计算与买入相同，不能改写流水。
+  const cover=ledger.months["2026-03"].flows[0];
+  Object.assign(cover,{kind:"sell",fromAssetId:"s",toAssetId:"c",qty:-6,amount:-600});
+  assert.deepEqual(pnl("2026-03"),march);
+  assert.deepEqual(pnl("2026-01","2026-02","2026-03"),all);
+  assert.equal(cover.qty,-6);
+  const {detail,inflow,outflow}=cashFlowTotals("2026-03");
+  assert.deepEqual([detail.buy,detail.sell,inflow,outflow],[4800,0,0,4800]);
+  assert.match(priceChangeCell(stock,quote(["2026-03"])),/期初 70[.]00 → 末笔成交 100[.]00 USD.*-42[.]86%/s);
+
+  // 区间内建仓，原币使用实际成交成本，人民币使用各月汇率。
+  ledger.months["2026-01"]= {opening:[stock,cash],balance:balance(10,90,-800),fxRates:{USD:7},flows:[
+    {kind:"buy",fromAssetId:"c",toAssetId:"s",qty:10,price:80,amount:800,currency:"USD"}
+  ]};
+  ledger.months["2026-02"]={balance:balance(0,90,100),fxRates:{USD:8},flows:[
+    {kind:"sell",fromAssetId:"s",toAssetId:"c",qty:10,price:90,amount:900,currency:"USD",costReductionCNY:5600}
+  ]};
+  const closed=pnl("2026-01","2026-02");
+  assert.deepEqual([closed.native.realized,closed.cny.realized,closed.estimated],[100,1600,false]);
+  assert.match(priceChangeCell(stock,quote(["2026-01","2026-02"])),/首笔成交 80[.]00 → 末笔成交 90[.]00 USD.*[+]12[.]50%/s);
+  // 修改买入记录后，卖出流水上缓存的旧成本不能覆盖区间内的实际成本。
+  ledger.months["2026-02"].flows[0].costReductionCNY=6200;
+  assert.equal(pnl("2026-01","2026-02").cny.realized,1600);
+  const single={price:2,date:"2026-03-01"};
+  assert.match(priceChangeCell(stock,{firstTrade:single,lastTrade:single}),/首笔成交 2[.]00 → 期末无价格 - USD/);
+  assert.doesNotMatch(priceChangeCell(stock,{firstTrade:single,lastTrade:single}),/0[.]00%/);
+
+  // 基金期初 100，涨至 120 后赎回一半，再清仓。缩短窗口后成本随期初重置。
+  const fund=value=>({id:"f",name:"组合",cls:"fund",currency:"CNY",value});
+  const redemption={kind:"sell",fromAssetId:"f",toAssetId:"c",amount:60,currency:"CNY"};
+  ledger.months={
+    "2026-01":{opening:[fund(100),cash],balance:[fund(120),cash],fxRates:{CNY:1},flows:[]},
+    "2026-02":{balance:[fund(60),cash],fxRates:{CNY:1},flows:[redemption]},
+    "2026-03":{balance:[fund(0),cash],fxRates:{CNY:1},flows:[redemption]}
   };
-  vm.createContext(context); vm.runInContext(`${assetCode}\n${profitCode}`,context);
-  assert.equal(vm.runInContext('assetProfitAttribution("2026-02","2026-01").rowPnl.fund',context),20);
-  const attribution=vm.runInContext('profitAttribution("2026-02","2026-01")',context);
-  assert.equal(attribution.deltas["基金"],20);
+  const result=keys=>periodProfitDetails(keys).groups.get("资产·基金").get("f");
+  assert.equal(result(monthKeys().slice(0,2)).native.realized,10);
+  assert.equal(result(["2026-02"]).native.realized,0);
+  const redeemed=result(monthKeys());
+  assert.deepEqual([redeemed.native.realized,redeemed.estimated,redeemed.incomplete],[20,true,false]);
+  const fundChange=keys=>periodProfitDetails(keys).prices.get("f");
+  assert.match(priceChangeCell(fund(0),fundChange(monthKeys())),/[+]20[.]00%/);
+  assert.equal(fundChange(["2026-02"]).factor,1);
+  ledger.months["2026-03"].flows.push({kind:"assetIncome",fromAssetId:"f",toAssetId:"c",amount:10000.6,currency:"CNY"});
+  assert.match(priceChangeCell(fund(0),fundChange(monthKeys())),/[+]20[.]00%/);
+  renderTrendDetails(monthKeys().slice(0,2));
+  assert.doesNotMatch($("trendDetailsBody").innerHTML,/<td>—/);
+  renderTrendDetails(monthKeys());
+  assert.match($("trendDetailsBody").innerHTML,/[+]10,021</);
+
+  // 未单列估值的历史赎回，按卖出前推算市值分摊成本。
+  ledger.months={
+    "2026-01":{opening:[fund(100),cash],balance:[fund(60),cash],fxRates:{CNY:1},flows:[redemption]},
+    "2026-02":{balance:[fund(0),cash],fxRates:{CNY:1},flows:[redemption]}
+  };
+  const partial=result(["2026-01"]);
+  assert.deepEqual([partial.native.pnl,partial.native.realized],[20,10]);
+  assert.match(priceChangeCell(fund(60),fundChange(["2026-01"])),/≈[+]20[.]00%/);
+  assert.equal(result(monthKeys()).native.realized,20);
+  assert.match(priceChangeCell(fund(0),fundChange(monthKeys())),/≈[+]20[.]00%/);
+
+  // 显式估值发生在赎回之后时，只影响剩余份额。
+  ledger.months["2026-01"].flows.push({kind:"valuation",toAssetId:"f",amount:20,currency:"CNY"});
+  assert.equal(result(["2026-01"]).native.realized,0);
+  assert.match(priceChangeCell(fund(60),fundChange(["2026-01"])),/[+]50[.]00%/);
+  assert.equal(result(monthKeys()).native.realized,20);
+
+  // 补录较早的估值后，按实际日期分摊，不能原地重排账本。
+  const janFlows=ledger.months["2026-01"].flows;
+  redemption.date="2026-01-20";
+  janFlows[1].date="2026-01-02";
+  assert.equal(result(["2026-01"]).native.realized,10);
+  assert.match(priceChangeCell(fund(60),fundChange(["2026-01"])),/[+]20[.]00%/);
+  assert.equal(janFlows[0],redemption);
+  // 市场估值只计入基金盈亏，不重复计入其它贡献。
+  ledger.months["2026-01"].balance[1]={...cash,value:60,currency:"CNY"};
+  const attribution=profitAttribution("2026-01",null);
+  assert.equal(attribution.rowPnl.f,20);
+  assert.equal(attribution.deltas["资产·基金"],20);
   assert.equal(attribution.deltas["其它贡献"]||0,0);
   assert.equal(attribution.netDelta,20);
-}
+});
+
+// 跨币种结算差额只进入人民币收益，非现金股票收入也可以提供首笔价格。
+checkTrends(()=>{
+  const stock={id:"s",name:"股票",cls:"stock",qty:0,price:120,currency:"CNY"};
+  const cash={id:"c",name:"现金",cls:"cash",currency:"USD",value:0};
+  const grant={kind:"income",nonCashIncome:true,incomeAssetMode:"quantity",toAssetId:"s",qty:1,amount:100,price:100,currency:"CNY"};
+  const sale={kind:"sell",fromAssetId:"s",toAssetId:"c",qty:1,price:120,holdingAmount:120,amount:18,currency:"USD",costReductionCNY:100};
+  const month={opening:[stock,cash],balance:[{...stock,qty:1},cash],fxRates:{CNY:1,USD:7},flows:[grant]};
+  ledger={months:{"2026-01":month}};
+  assert.match(priceChangeCell(stock,periodProfitDetails(monthKeys()).prices.get("s")),/[+]20[.]00%/);
+  assert.equal(cashFlowTotals("2026-01").inflow,0);
+  month.balance=[stock,{...cash,value:18}];
+  month.flows.push(sale);
+  const {native,cny}=periodProfitDetails(monthKeys()).groups.get("资产·股票").get("s");
+  assert.deepEqual([native.pnl,native.realized,cny.pnl,cny.realized],[20,20,26,26]);
+});
 
 // 内部估值记录不渲染；普通业务流水仍渲染。
 {

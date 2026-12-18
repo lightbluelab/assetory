@@ -46,9 +46,13 @@
     </div>
     <div id="trendSummary" class="trend-summary"></div>
     <div id="trendCharts"></div>
+    <details id="trendDetails" class="trend-details" hidden>
+      <summary><span>盈亏详情</span><span class="details-action">查看详情</span></summary>
+      <div id="trendDetailsBody" class="trend-details-body"></div>
+    </details>
   </section>
 
-  <nav class="month-tabs" id="monthTabs"></nav>
+  <nav class="month-tabs" id="monthTabs" aria-label="账本年份和月份"></nav>
   <section id="monthPanel" class="month-panel"></section>
 </main>
 

@@ -22,24 +22,36 @@ function renderStorageInfo(){
   $("storageInfo").textContent = `${mCount} 个月 · ${(bytes/1024).toFixed(1)} KB${location}`;
 }
 
-// ---------- 渲染: 月份 tabs ----------
+// ---------- 渲染: 年、月两级导航 ----------
 function renderMonthTabs(){
   const nav = $("monthTabs");
   const keys = monthKeys();
   if(activeMonth && !ledger.months[activeMonth]) activeMonth=null;
   if(!activeMonth && keys.length) activeMonth = keys[keys.length-1];
   const latestKey=keys[keys.length-1];
-  nav.innerHTML = keys.map(k=>{
-    return `
+  const activeYear=activeMonth?.slice(0,4);
+  // 月份已按时间排序，每年保留最后一个实际月份作为切换年份时的入口。
+  const years=new Map(keys.map(k=>[k.slice(0,4),k]));
+  const yearOptions=[...years.keys()].map(year=>`<option value="${year}"${year===activeYear?" selected":""}>${year}年</option>`).join("");
+  const monthTabs=keys.filter(k=>k.slice(0,4)===activeYear).map(k=>`
     <div class="month-tab ${k===activeMonth?"active":""}" data-m="${k}">
-      <span class="lbl">${k}</span>${k===latestKey?`<span class="close" data-del="${k}" title="删除此月（将先下载备份）">✕</span>`:""}</div>`;
-  }).join("") + `<button class="add-tab" id="btnAddMonth">＋ 添加月份</button>`;
+      <button type="button" class="month-select" aria-pressed="${k===activeMonth}" aria-label="${k}">${Number(k.slice(5))}月</button>
+      ${k===latestKey?`<button type="button" class="close" data-del="${k}" title="删除此月（将先下载备份）" aria-label="删除 ${k}">✕</button>`:""}
+    </div>`).join("");
+  nav.innerHTML=`<div class="month-navigation">
+    ${yearOptions?`<select class="year-select" aria-label="选择年份">${yearOptions}</select>
+    <div class="month-list" role="group" aria-label="选择月份">${monthTabs}</div>`:""}
+    <button type="button" class="add-tab" id="btnAddMonth">＋ 添加月份</button>
+  </div>`;
 
+  function selectMonth(key){
+    if(activeMonth===key) return;
+    balanceEditMode=false; flowEditMode=false;
+    activeMonth=key; renderMonthTabs(); renderMonthPanel();
+  }
+  nav.querySelector(".year-select")?.addEventListener("change",e=>selectMonth(years.get(e.target.value)));
   nav.querySelectorAll(".month-tab").forEach(el=>{
-    el.addEventListener("click",()=>{
-      if(activeMonth!==el.dataset.m){ balanceEditMode=false; flowEditMode=false; }
-      activeMonth=el.dataset.m; renderMonthTabs(); renderMonthPanel();
-    });
+    el.addEventListener("click",()=>selectMonth(el.dataset.m));
   });
   nav.querySelectorAll(".close").forEach(el=>{
     el.addEventListener("click",async e=>{
@@ -62,11 +74,23 @@ function renderMonthTabs(){
       const previousActive=activeMonth;
       if(activeMonth===k) activeMonth=null;
       const ok=await transact("删除月份",()=>{ delete ledger.months[k]; },{touch:false});
-      if(!ok) activeMonth=previousActive;
+      if(!ok){
+        activeMonth=previousActive;
+        renderMonthTabs(); renderMonthPanel();
+      }
     });
   });
   $("btnAddMonth").addEventListener("click",addMonth);
-  requestAnimationFrame(()=>nav.querySelector(".month-tab.active")?.scrollIntoView({block:"nearest",inline:"nearest"}));
+  requestAnimationFrame(revealActiveMonth);
+}
+
+function revealActiveMonth(){
+  const list=$("monthTabs").querySelector(".month-list");
+  const active=list?.querySelector(".month-tab.active");
+  if(!active) return;
+  const left=active.offsetLeft, right=left+active.offsetWidth;
+  if(left<list.scrollLeft) list.scrollLeft=left;
+  else if(right>list.scrollLeft+list.clientWidth) list.scrollLeft=right-list.clientWidth;
 }
 
 async function addMonth(){
@@ -105,10 +129,23 @@ async function addMonth(){
       ledger.months[next].sourceRevision=Number(month.revision||0);
     }
   },{touch:false});
-  if(!ok) activeMonth=previousActive;
+  if(!ok){
+    activeMonth=previousActive;
+    renderMonthTabs(); renderMonthPanel();
+  }
 }
 
 // ---------- 渲染: 月面板 (资产负债表) ----------
+function syncBalanceColumnSpan(table){
+  const visibleColumns=[...table.tHead.rows[0].cells].filter(cell=>getComputedStyle(cell).display!=="none").length;
+  table.querySelectorAll("tbody td[colspan]").forEach(cell=>{ cell.colSpan=visibleColumns; });
+}
+window.addEventListener("resize",()=>{
+  revealActiveMonth();
+  const table=$("monthPanel").querySelector("table.balance");
+  if(table) syncBalanceColumnSpan(table);
+});
+
 function renderMonthPanel(){
   const el = $("monthPanel");
   if(!ledger){ el.innerHTML = `<div class="empty">请先「新建账本」或「打开…」一个账本。</div>`; return; }
@@ -119,8 +156,9 @@ function renderMonthPanel(){
   const prevKey=previousAvailableMonthKey(activeMonth);
   const prevTotals=prevKey ? monthTotals(prevKey) : periodOpeningTotals(activeMonth);
   const cashFlow=cashFlowTotals(activeMonth);
-  const prevCashFlow=prevTotals ? cashFlowTotals(prevKey) : null;
+  const prevCashFlow=prevKey ? cashFlowTotals(prevKey) : null;
   const assetPnl=assetProfitAttribution(activeMonth,prevKey);
+  const pnlDetails=new Map(assetPnl.entries.map(entry=>[entry.id,entry]));
   const manualFields=new Set((reconcile(activeMonth)?.issues||[]).filter(i=>i.id&&i.field).map(i=>`${i.id}:${i.field}`));
   const metricCard=(label,value,prevValue)=>{
     const valueClass=value<0?"neg":"";
@@ -131,17 +169,23 @@ function renderMonthPanel(){
       <div class="cf-sub mut">月环比 <span class="num ${deltaClass}">${delta>0?"+":""}${amount(delta)}</span> · <span class="${deltaClass}">${pct}</span></div></div>`;
   };
   const pnlCell=(value,id)=>{
-    const tone=value>0?"pos":value<0?"neg":"pnl-zero";
-    const detail=assetPnl.entries.find(entry=>entry.id===id);
-    const title=detail?.row?.cls==="cash"
-      ? `本月盈亏：${fmtFull(value)}\n汇率影响：${fmtFull(detail.fxImpact||0)}\n资产收益：${fmtFull(detail.income||0)}\n余额调整：${fmtFull(detail.manualAdjustment||0)}`
-      : detail?`本月盈亏：${fmtFull(value)}\n已实现：${fmtFull(detail.realized||0)}\n资产收益：${fmtFull(detail.income||0)}\n估值/汇兑：${fmtFull(detail.unrealized||0)}`:`完整本月盈亏：${fmtFull(value)}`;
-    return `<span class="amount ${tone}" title="${escapeAttr(title)}">${value>0?"+":""}${fmtTrend(value)}</span>`;
+    const display=roundedMoney(value);
+    const tone=display>0?"pos":display<0?"neg":"pnl-zero";
+    const detail=pnlDetails.get(id);
+    let title=`本月盈亏：${fmtFull(value)} CNY`;
+    if(detail?.row.cls==="cash"){
+      title+=`\n汇率影响：${fmtFull(detail.fxImpact)}\n资产收益：${fmtFull(detail.income)}\n余额调整：${fmtFull(detail.manualAdjustment)}`;
+    }else if(detail && detail.row.cls!=="liability"){
+      const realized=fmtFull(detail.realized);
+      title+=detail.incomplete ? `\n已实现收益（可计算部分）：${realized}\n持仓收益：缺少成本数据`
+        : `\n已实现收益：${detail.estimated?"≈":""}${realized}\n持仓收益：${fmtFull(detail.unrealized)}`;
+    }
+    return `<span class="amount ${tone}" title="${escapeAttr(title)}">${display>0?"+":""}${fmtMoney(display)}</span>`;
   };
 
   // 按分组聚合
   const groups = {};
-  const visibleBalance=m.balance.map((r,idx)=>({r,idx})).filter(({r})=>!r.inactive);
+  const visibleBalance=m.balance.map((r,idx)=>({r,idx})).filter(({r})=>!r.inactive || assetPnl.rowPnl[r.id]);
   visibleBalance.forEach(({r,idx})=>{ (groups[r.group||"未分组"] ||= []).push({r,idx}); });
   // 分组之间按组总金额降序
   const groupNames = Object.keys(groups).sort((a,b)=>{
@@ -189,7 +233,7 @@ function renderMonthPanel(){
           <td class="num ${cny<0?"neg":""}">${fmtMoney(cny)}${manual("value")}</td>
           <td class="num mut">${pct.toFixed(1)}%</td>
           <td class="num">${pnlCell(pnl,r.id)}</td>
-          <td class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格" aria-label="编辑资产">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></td>
+          <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格" aria-label="编辑资产">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
         </tr>`;
       }).join("");
       // 分组汇总行
@@ -213,7 +257,7 @@ function renderMonthPanel(){
       const autoBtn=(cls.hasAuto&&r.auto)?`<button class="mini icon-btn" data-price="${idx}" title="更新股价">↻</button>`:"";
       return `<article class="mobile-asset"><div class="mobile-title"><span>${escapeHTML(r.name||"-")} ${positionBadge(r)}</span><span class="${cny<0?"neg":""}">${fmtMoney(cny)}</span></div>
         <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占${pct.toFixed(1)}%</span></div>
-        <div class="mobile-values"><span>${price}</span><span class="${pnl>0?"pos":pnl<0?"neg":""}">本月 ${pnl>0?"+":""}${fmtTrend(pnl)}</span></div>
+        <div class="mobile-values"><span>${price}</span><span>本月 ${pnlCell(pnl,r.id)}</span></div>
         <div class="mobile-ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产">×</button></div></article>`;
     }).join("");
   }).join("");
@@ -246,7 +290,7 @@ function renderMonthPanel(){
       <h3>流水表 · ${activeMonth}</h3>
       <div><button class="mini" id="btnFlowEdit">编辑</button><button class="primary mini" id="btnAddFlow">＋ 添加流水</button></div>
     </div>
-    ${renderFlowSummary()}
+    ${renderFlowSummary(cashFlow)}
     <div class="table-wrap"><table class="flow">
       <thead><tr><th>日期</th><th>类型</th><th>流出方</th><th>流入方</th><th>金额</th><th>备注</th><th>操作</th></tr></thead>
       <tbody>${renderFlowRows()}</tbody>
@@ -259,7 +303,10 @@ function renderMonthPanel(){
   const setTableEditing=(selector,button,editing)=>{
     const table=el.querySelector(selector);
     table.classList.toggle("editing",editing);
-    if(selector===".balance") el.querySelector(".balance-mobile")?.classList.toggle("editing",editing);
+    if(selector===".balance"){
+      el.querySelector(".balance-mobile")?.classList.toggle("editing",editing);
+      syncBalanceColumnSpan(table);
+    }
     button.textContent=editing?"完成":"编辑";
   };
   setTableEditing(".balance",$("btnBalanceEdit"),balanceEditMode);
@@ -362,8 +409,7 @@ function renderMonthMeta(){
   return `<div class="month-meta mut">创建：${monthTimeText(m.createdAt)}　最后修改：${monthTimeText(m.updatedAt)}　${relation}</div>`;
 }
 
-function renderFlowSummary(){
-  const {inflow,outflow,net,detail}=cashFlowTotals(activeMonth);
+function renderFlowSummary({inflow,outflow,net,detail}){
   return `<div class="cashflow">
     <div class="cf-main">
       <div class="cf-item in"><span class="cf-lbl">现金流入</span><span class="cf-val num">+${amount(inflow)}</span>
