@@ -87,7 +87,7 @@ function normalizeLedger(data){
     });
     (Array.isArray(month.flows)?month.flows:[]).forEach(flow=>{
       ["id","kind","date","fromAssetId","toAssetId","fromText","toText","note","subcat","currency","toCurrency","holdingCurrency"].forEach(field=>{ if(flow[field]!=null) flow[field]=normalizeText(flow[field]); });
-      ["amount","principalAmount","interestAmount","qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null) flow[field]=Number(flow[field]); });
+      ["amount","principalAmount","interestAmount","qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY","targetValue"].forEach(field=>{ if(flow[field]!=null) flow[field]=Number(flow[field]); });
     });
     if(Array.isArray(month.changeLog)) month.changeLog=month.changeLog.map(entry=>{
       if(!entry||typeof entry!=="object"||Array.isArray(entry)) return entry;
@@ -146,7 +146,7 @@ function validateLedger(data){
       if(!balanceRow) throw new Error(`${key} 的期初快照引用了不存在的资产 ID：${row.id}`);
       if(balanceRow.cls!==row.cls) throw new Error(`${key} 的期初快照资产类型与期末资产不一致：${row.id}`);
       requireFields(row,row.cls==="stock"?["qty","price"]:["value"],`${key} 的期初快照「${row.name||row.id}」`);
-      ["qty","price","value"].forEach(field=>{ if(row[field]!=null&&!Number.isFinite(row[field])) throw new Error(`${key} 的期初快照存在无效 ${field}`); });
+      ["qty","price","value","costBasisCNY"].forEach(field=>{ if(row[field]!=null&&!Number.isFinite(row[field])) throw new Error(`${key} 的期初快照存在无效 ${field}`); });
     });
     const flowIds=new Set();
     month.flows.forEach(flow=>{
@@ -164,6 +164,11 @@ function validateLedger(data){
         if(!endpointMatches(type[side],row)) throw new Error(`${key} 的${type.name}流水${side==="from"?"来源":"去向"}资产类别无效`);
       });
       ["qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null&&!Number.isFinite(flow[field])) throw new Error(`${key} 存在无效流水数值 ${field}`); });
+      if(hasOwn(flow,"targetValue")){
+        const target=month.balance.find(row=>row.id===flow.toAssetId);
+        if(flow.kind!=="valuation"||!valuationPolicy(target)?.record||!Number.isFinite(flow.targetValue)||flow.targetValue<0&&target.cls!=="cash"||flow.currency!==target.currency)
+          throw new Error(`${key} 的盘点目标值无效`);
+      }
       if(flow.kind==="repay"&&(hasOwn(flow,"principalAmount")||hasOwn(flow,"interestAmount"))){
         const {principalAmount:principal,interestAmount:interest}=flow;
         const total=principal+interest;
@@ -275,23 +280,31 @@ function markMonthChanged(key,label,details=[]){
   month.updatedAt=new Date().toISOString();
   appendMonthChange(month,label,details);
 }
-async function transact(label,mutator,{touch=true,render=true}={}){
+let transactionInProgress=null;
+async function waitForTransaction(){ while(transactionInProgress) await transactionInProgress; }
+async function transact(label,mutator,{render=true,forcePersist=false}={}){
+  if(transactionInProgress){ alert("正在保存账本，请稍后重试"); return false; }
+  let finish;
+  transactionInProgress=new Promise(resolve=>{ finish=resolve; });
   const snapshot=structuredClone(ledger);
-  const beforeMonth=activeMonth?snapshot?.months?.[activeMonth]:null;
+  const dirty=fallbackDirty;
+  const previousKey=encryptionKey, previousMeta=encryptionMeta;
+  let saved=false;
   try{
-    const result=await mutator();
-    if(result===false){ ledger=snapshot; return false; }
-    if(touch) markMonthChanged(activeMonth,label,describeMonthChanges(beforeMonth,ledger?.months?.[activeMonth],label));
-    await persist(touch);
-    if(render){ renderMonthTabs(); renderMonthPanel(); renderTrend(); }
-    return true;
+    mutator();
+    updateChangedMonths(snapshot,label);
+    validateLedger(ledger);
+    if(forcePersist||JSON.stringify(snapshot)!==JSON.stringify(ledger)) await persist();
+    saved=true;
   }catch(error){
-    ledger=snapshot;
+    ledger=snapshot; fallbackDirty=dirty; encryptionKey=previousKey; encryptionMeta=previousMeta;
     console.error(label,error);
-    alert(`${label}失败：${error.message||"数据未保存"}`);
-    if(render){ renderMonthTabs(); renderMonthPanel(); renderTrend(); }
-    return false;
+    alert(`${label}失败：${error.message||"数据未保存"}。本次修改已回滚。`);
+  }finally{
+    transactionInProgress=null; finish();
   }
+  if(render){ renderMonthTabs(); renderMonthPanel(); renderTrend(); }
+  return saved;
 }
 function fmtFull(n){
   if(n==null||isNaN(n)) return "-";
@@ -402,12 +415,16 @@ function refreshAssetSuggestions(){
 }
 
 function balanceSnapshotRow(row){
-  return {id:row.id,cls:row.cls,name:row.name,qty:row.qty,value:row.value,price:row.price};
+  return {id:row.id,cls:row.cls,name:row.name,qty:row.qty,value:row.value,price:row.price,costBasisCNY:row.costBasisCNY,
+    ...(row.costBasisFxPending?{costBasisFxPending:true}:{})};
+}
+function localMonthKey(date=new Date()){
+  return date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0");
 }
 function newLedger(name){
   return {
     schema:"assetory-ledger-v1", name, createdAt:new Date().toISOString(),
-    months:{}   // 汇率下沉到每个月(与时间相关)
+    months:{[localMonthKey()]:newMonth()} // 新账本从当前自然月开始
   };
 }
 function newMonth(){
@@ -439,11 +456,21 @@ function rowCNY(row,mKey=activeMonth){
   return rowNative(row)*fxRate(row.currency||"CNY",mKey)*sign;
 }
 // 收集当前月出现过的所有货币
-function usedCurrencies(){
+function usedCurrencies(monthKey=activeMonth){
   const s = new Set(["CNY"]);
-  const m = ledger.months[activeMonth];
-  if(m) m.balance.forEach(r=>{ if(r.currency) s.add(r.currency); });
+  const m = ledger?.months[monthKey];
+  if(m){
+    m.balance.forEach(r=>{ if(r.currency) s.add(r.currency); });
+    m.flows.forEach(f=>{ for(const currency of [f.currency,f.holdingCurrency,f.toCurrency]) if(currency) s.add(currency); });
+  }
   return [...s];
+}
+function unconfirmedCurrencies(key){
+  const rates=ledger.months[key].fxRates;
+  return usedCurrencies(key).filter(c=>unconfirmedCurrenciesForRate(rates,c));
+}
+function unconfirmedCurrenciesForRate(rates,c){
+  return c!=="CNY"&&(!rates[c]||rates[c]===1&&!rates._status?.[c]||["pending","warn"].includes(rates._status?.[c]));
 }
 function monthTotals(mKey){
   const m = ledger.months[mKey];

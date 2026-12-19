@@ -32,94 +32,167 @@ function applyFlowToBalance(balance,f,sign){
     case "valuation": addVal(f.toAssetId,+amt*sign); break;
   }
 }
-// sign=+1 应用, -1 回滚
-function applyFlow(f,sign){ applyFlowToBalance(ledger.months[activeMonth].balance,f,sign); }
-// ---------- 跨月同步: 将某月期末同步为下月期初并重算 ----------
-// 找到以 fromKey 为拷贝来源的下一月
-function childMonthOf(fromKey){
-  return monthKeys().find(k=>ledger.months[k].copiedFrom===fromKey)||null;
+// ---------- 按日期重放同月和后续月份 ----------
+// 旧期初快照没有成本字段。已有成本变动明细可以从期末成本还原；
+// 缺少成交成本明细的旧账本使用期初市值作为估算，首次重放后保存期初成本。
+function openingCost(open,row,before){
+  if(open.costBasisCNY!=null) return open.costBasisCNY;
+  const trades=before.flows.filter(f=>f.kind==="buy"&&f.toAssetId===row.id||f.kind==="sell"&&f.fromAssetId===row.id||f.kind==="income"&&f.toAssetId===row.id&&f.nonCashIncome);
+  if(trades.every(f=>f.costAddedCNY!=null||f.costReductionCNY!=null||f.realizedPnlCNY!=null)){
+    const delta=trades.reduce((sum,f)=>sum+Number(f.costAddedCNY||0)-Number(f.costReductionCNY||0),0);
+    return Math.max(0,Number(row.costBasisCNY||0)-delta);
+  }
+  return Math.abs(rowNative(open)*Number(before.fxRates[row.currency]||1));
 }
-// 重建 childKey 的期初(取自 parentKey 期末), 保留 child 自己的流水/价格/交易建仓资产, 再重算期末
-function rebuildChildFromParent(parentKey, childKey){
-  const parent=ledger.months[parentKey], child=ledger.months[childKey];
-  const oldBal=child.balance;
-  // child 自己"本月交易建仓"的资产(不来自父月)仅在仍有流水引用时保留。
-  const parentIds=new Set(parent.balance.map(row=>row.id));
-  const oldById=new Map(oldBal.map(row=>[row.id,row]));
-  const explicitLocal=(child.opening||[]).filter(open=>!parentIds.has(open.id)).map(open=>({...oldById.get(open.id),...open}));
-  // 流水建仓资产不属于期初；以零持仓加入重放基线。删除建仓流水后不再保留。
-  const flowAssetIds=new Set();
-  (child.flows||[]).forEach(f=>{
-    if(f.fromAssetId) flowAssetIds.add(f.fromAssetId);
-    if(f.toAssetId) flowAssetIds.add(f.toAssetId);
+// Retain unrecorded historical differences as relative adjustments, without
+// inventing a historical inventory date or an absolute target.
+function legacyBalanceDifferences(before){
+  if(!before.balance.length) return new Map();
+  const opening=new Map(before.opening.map(row=>[row.id,row]));
+  const expected=before.balance.map(row=>{
+    const start=opening.get(row.id);
+    return {...row,qty:start?.qty??0,value:start?.value??0};
   });
-  const explicitIds=new Set(explicitLocal.map(row=>row.id));
-  const flowOpened=oldBal.filter(r=>r.openedThisMonth&&flowAssetIds.has(r.id)&&!explicitIds.has(r.id)).map(r=>{
-    const c={...r};
-    if(c.cls==="stock") c.qty=0;
-    else c.value=0;
-    c.costBasisCNY=0;
-    return c;
-  });
-  const ownNew=explicitLocal.concat(flowOpened);
-  // 继承资产 = 父月期末(剔除已清仓), 深拷贝作为期初。
-  // 子月自己的价格、估值和自动更新状态属于月末估值，不应被来源月同步覆盖。
-  const childOverrides={}; oldBal.forEach(r=>{
-    childOverrides[r.id]={
-      price:r.price,
-      group:r.group,auto:r.auto,market:r.market,symbol:r.symbol,
-      priceStatus:r.priceStatus,priceAt:r.priceAt,manualPriceAt:r.manualPriceAt
-    };
-  });
-  const inherited = parent.balance.map(r=>{
-    const c={...r}; delete c.openedThisMonth;
-    const own=childOverrides[c.id];
-    if(own){
-      ["group","auto","market","symbol","priceStatus","priceAt","manualPriceAt"].forEach(key=>{ if(own[key]!==undefined) c[key]=own[key]; });
+  for(const flow of before.flows) applyFlowToBalance(expected,flow,1);
+  return new Map(expected.map((row,index)=>{
+    const field=row.cls==="stock"?"qty":"value";
+    return [row.id,Number(before.balance[index][field]||0)-Number(row[field]||0)];
+  }));
+}
+function replayMonth(monthKey,before=structuredClone(ledger.months[monthKey]),month=ledger.months[monthKey],preserveLegacy=true){
+  const oldRows=new Map(before.balance.map(row=>[row.id,row]));
+  const residuals=preserveLegacy?legacyBalanceDifferences(before):new Map();
+  const rows=new Map(month.balance.map(row=>[row.id,row]));
+  const parent=ledger.months[month.copiedFrom];
+  month.balance=month.opening.map(open=>{
+    const row=rows.get(open.id);
+    if(!row) throw new Error(`期初资产「${open.name}」不存在`);
+    const result={...row,...open};
+    // 期末价格是独立估值，不参与数量和成本的重放。
+    if(row.cls==="stock") result.price=row.price;
+    if(!["cash","liability"].includes(row.cls)){
+      if(open.costBasisCNY==null&&parent?.revision===month.sourceRevision){
+        const inherited=parent.balance.find(asset=>asset.id===open.id);
+        if(inherited&&inherited.qty===open.qty&&inherited.value===open.value&&inherited.price===open.price)
+          open.costBasisCNY=inherited.costBasisCNY;
+      }
+      if(open.costBasisFxPending&&!unconfirmedCurrenciesForRate(month.fxRates,row.currency)){
+        open.costBasisCNY=Math.abs(rowNative(open)*month.fxRates[row.currency]);
+        delete open.costBasisFxPending;
+      }
+      open.costBasisCNY=openingCost(open,oldRows.get(row.id)||row,before);
+      result.costBasisCNY=open.costBasisCNY;
+      if(open.costBasisFxPending) result.costBasisFxPending=true; else delete result.costBasisFxPending;
     }
-    if(isClosed(c)) c.inactive=true; else delete c.inactive;
-    return c;
+    delete result.openedThisMonth;
+    if(isClosed(result)&&row.inactive) result.inactive=true; else delete result.inactive;
+    return result;
   });
-  // 新期初 = 继承 + child自建
-  const opening = inherited.concat(ownNew.map(r=>({...r})));
-  // 期初快照
-  child.opening = opening.map(balanceSnapshotRow);
-  // 期末 = 期初深拷贝, 再叠加 child 自己的流水
-  const bal = opening.map(r=>({...r}));
-  // 子月自己的价格属于子月期末；期初快照仍保留父月真实期末价格。
-  bal.forEach(row=>{ const own=childOverrides[row.id]; if(own?.price!=null) row.price=own.price; });
-  // 流水以资产 ID 引用，缺失引用会中止同步，不会静默指向其他资产。
-  (child.flows||[]).forEach(f=>{
-    applyFlowToBalance(bal,f,+1);
+  const openingIds=new Set(month.opening.map(row=>row.id));
+  for(const row of rows.values()){
+    if(openingIds.has(row.id)) continue;
+    if(!row.openedThisMonth) throw new Error(`资产「${row.name}」缺少期初记录`);
+    const base={...row,costBasisCNY:0};
+    if(row.cls==="stock") base.qty=0; else base.value=0;
+    month.balance.push(base);
+  }
+  // 稳定排序：同日按流水原有保存顺序，编辑保留原位置，补录排在同日末尾。
+  for(const flow of month.flows.slice().sort((a,b)=>a.date.localeCompare(b.date))){
+    try{
+      const type=FLOW_TYPES[flow.kind];
+      for(const side of ["from","to"]){
+        if(type[side]==="free") continue;
+        const row=assetByFlow(month,flow,side);
+        if(!row||!endpointMatches(type[side],row)) throw new Error("流水引用的资产不存在或类别已变化");
+      }
+      if(flow.kind==="valuation"&&flow.targetValue!=null){
+        const row=assetByFlow(month,flow,"to");
+        flow.amount=flow.targetValue-Number(row.value||0);
+      }
+      // 兼容旧账本的负金额卖出回补，仍使用原始流水方向写入余额。
+      const trade=(flow.kind==="sell"||flow.kind==="buy")&&flow.qty<0
+        ? {...flow,kind:flow.kind==="sell"?"buy":"sell",fromAssetId:flow.toAssetId,toAssetId:flow.fromAssetId,
+          qty:-flow.qty,amount:-flow.amount,holdingAmount:flow.holdingAmount==null?undefined:-flow.holdingAmount}
+        : flow;
+      validateFlowCapacity(month,trade);
+      refreshFlowCostMetadata(month,trade,monthKey);
+      if(trade!==flow){
+        for(const key of ["costAddedCNY","costReductionCNY","realizedPnlCNY"]){
+          if(trade[key]!=null) flow[key]=trade[key]; else delete flow[key];
+        }
+      }
+      applyFlowToBalance(month.balance,flow,1);
+    }catch(error){ throw new Error(`${monthKey} ${flow.date} ${FLOW_TYPES[flow.kind].name}：${error.message}`); }
+  }
+  const targets=new Set(month.flows.filter(flow=>flow.kind==="valuation"&&flow.targetValue!=null).map(flow=>flow.toAssetId));
+  for(const row of month.balance){
+    const delta=residuals.get(row.id)||0;
+    if(Math.abs(delta)<1e-8||targets.has(row.id)) continue;
+    const field=row.cls==="stock"?"qty":"value";
+    row[field]=Number(row[field]||0)+delta;
+  }
+  removeUnreferencedOpenedAssets(month);
+}
+// 继承来源月期末，保留本月新增资产和本月独立报价；再使用统一流水重放。
+function rebuildChildFromParent(parentKey,childKey,before=structuredClone(ledger.months[childKey]),oldParent=ledger.months[parentKey]){
+  const parent=ledger.months[parentKey], child=ledger.months[childKey];
+  const parentIds=new Set(parent.balance.map(row=>row.id));
+  const oldParentIds=new Set(oldParent?.balance.map(row=>row.id)||[]);
+  const oldRows=new Map(child.balance.map(row=>[row.id,row]));
+  const ownOpening=child.opening.filter(row=>!parentIds.has(row.id)&&!oldParentIds.has(row.id));
+  const ownIds=new Set(ownOpening.map(row=>row.id));
+  const ownRows=child.balance.filter(row=>ownIds.has(row.id)||row.openedThisMonth&&!parentIds.has(row.id)&&!oldParentIds.has(row.id));
+  const inherited=parent.balance.map(row=>{
+    const result={...row};
+    delete result.openedThisMonth;
+    delete result.costBasisFxPending;
+    if(isClosed(result)) result.inactive=true; else delete result.inactive;
+    return result;
   });
-  child.balance=bal;
-  child.fxRates=child.fxRates||{...(parent.fxRates||{CNY:1})};
-  child.sourceRevision=Number(parent.revision||0);
-  child.revision=Number(child.revision||0)+1;
-  child.updatedAt=new Date().toISOString();
-  appendMonthChange(child,`同步自 ${parentKey}（来源版本 ${child.sourceRevision}）`);
+  child.opening=inherited.map(balanceSnapshotRow).concat(ownOpening);
+  child.balance=inherited.map(row=>{
+    const own=oldRows.get(row.id);
+    if(!own){
+      for(const key of ["priceStatus","priceAt","priceCheckedOn","manualPriceAt"]) delete row[key];
+      if(row.auto) row.priceStatus="pending";
+      return row;
+    }
+    const result={...row};
+    for(const key of ["price","group","auto","market","symbol","priceStatus","priceAt","priceCheckedOn","manualPriceAt"]){
+      if(hasOwn(own,key)) result[key]=own[key]; else delete result[key];
+    }
+    return result;
+  }).concat(ownRows);
+  replayMonth(childKey,before);
+  child.sourceRevision=parent.revision;
 }
-// 同步到下月(一级)
-async function syncToNext(fromKey){
-  const child=childMonthOf(fromKey);
-  if(!child){ setStatus("没有以本月为来源的下一月"); return; }
-  const ok=await transact("同步到下月",()=>rebuildChildFromParent(fromKey, child),{touch:false});
-  if(ok) setStatus(`已把 ${fromKey} 的期末同步到 ${child}`);
-}
-// 同步到后续所有月(沿拷贝链一路重建)
-async function syncToAll(fromKey){
-  let cur=fromKey, n=0;
-  const ok=await transact("同步后续月份",()=>{
-    while(true){ const child=childMonthOf(cur); if(!child) break; rebuildChildFromParent(cur,child); cur=child; n++; }
-  },{touch:false});
-  if(ok) setStatus(n?`已同步到后续 ${n} 个月`:"没有后续月份");
+// 所有内容事务在一次写入前沿 copiedFrom 链处理，来源版本只用于识别旧账本遗留的待更新月份。
+function updateChangedMonths(snapshot,label){
+  for(const key of monthKeys()){
+    const month=ledger.months[key], before=snapshot.months[key];
+    const parent=ledger.months[month.copiedFrom];
+    const stale=parent&&parent.revision>month.sourceRevision;
+    const locallyChanged=before&&JSON.stringify(month)!==JSON.stringify(before);
+    const oldParent=snapshot.months[before?.copiedFrom||month.copiedFrom];
+    const parentChanged=stale&&(!oldParent||before?.copiedFrom!==month.copiedFrom||oldParent.revision>before?.sourceRevision||
+      JSON.stringify(parent.balance.map(balanceSnapshotRow))!==JSON.stringify(oldParent.balance.map(balanceSnapshotRow)));
+    if(parentChanged){
+      rebuildChildFromParent(month.copiedFrom,key,before||structuredClone(month),oldParent);
+    }else if(locallyChanged&&(JSON.stringify(month.flows)!==JSON.stringify(before.flows)||
+      JSON.stringify(month.opening)!==JSON.stringify(before.opening)||usedCurrencies(key).some(currency=>month.fxRates[currency]!==before.fxRates[currency]||
+        unconfirmedCurrenciesForRate(before.fxRates,currency)&&!unconfirmedCurrenciesForRate(month.fxRates,currency)))){
+      replayMonth(key,before);
+    }
+    if(stale) month.sourceRevision=parent.revision;
+    if(parentChanged||locallyChanged) markMonthChanged(key,label,describeMonthChanges(before,month,label));
+  }
 }
 
 // 持仓状态标识: 建仓(本月新开)/清仓(归零)/绿黄红灯(价格更新新鲜度)
 function positionBadge(r){
   if(r.cls!=="stock"&&r.cls!=="fixed"&&r.cls!=="fund") return "";
   const closed = r.cls==="stock" ? Number(r.qty||0)===0 : Number(r.value||0)===0;
-  if(closed) return `<span class="badge closed" title="已清仓，下月不再拷贝">清仓</span>`;
+  if(closed) return `<span class="badge closed" title="持仓已归零">清仓</span>`;
   if(r.cls==="stock"&&Number(r.qty||0)<0) return `<span class="badge short" title="负数量持仓">做空</span>`;
   if(r.openedThisMonth) return `<span class="badge opened" title="本月交易建仓">建仓</span>`;
   return "";
@@ -180,9 +253,7 @@ async function deleteFlow(id){
   if(!confirm("删除该流水?其对资产负债表的影响将被回滚。")) return;
   await transact("删除流水",()=>{
     const {m,i,f}=findFlow(id); if(i<0) throw new Error("流水不存在");
-    applyFlow(f,-1);
     m.flows.splice(i,1);
-    removeUnreferencedOpenedAssets(m);
   });
 }
 
@@ -199,6 +270,7 @@ function assetOptions(side, selId){
   });
   return opts.map(r=>`<option value="${escapeAttr(r.id)}" ${r.id===selId?"selected":""}>${escapeHTML(assetLabel(r.id))} (${escapeHTML(r.currency||"CNY")})</option>`).join("");
 }
+let flowDialogLedger=null;
 function openFlowDialog(id){
   const editing = id!=null;
   refreshAssetSuggestions();
@@ -216,6 +288,8 @@ function openFlowDialog(id){
   $("fdSubcat").value=f.subcat||"";
   if($("fdLiquidate")) $("fdLiquidate").checked=false;
   dlg.dataset.edit = editing?id:"";
+  flowDialogLedger=ledger;
+  dlg.dataset.month=activeMonth;
   buildFlowFields(f);
   dlg.hidden=false;
 }
@@ -263,18 +337,20 @@ function refreshExchangeRate(){
   const cashSel=ft.from==="cash"?$("fdFrom"):(ft.to==="cash"?$("fdTo"):null);
   const box=$("fd-fx");
   let baseCur, quoteCur;
-  if(holdSel&&cashSel&&holdSel.value!=="__new__"&&cashSel.value!=="__new__"){
+  if(holdSel&&cashSel){
     const holding=assetById(holdSel.value), cash=assetById(cashSel.value);
-    baseCur=holding?.currency||"CNY"; quoteCur=cash?.currency||"CNY";
+    baseCur=holdSel.value==="__new__"?$("niCurrency").value:holding?.currency||"CNY"; quoteCur=cash?.currency||"CNY";
   }else if(ft.from==="cash"&&ft.to==="cash"&&$("fdFrom")&&$("fdTo")){
     const from=assetById($("fdFrom").value), to=assetById($("fdTo").value);
     baseCur=from?.currency||"CNY"; quoteCur=to?.currency||"CNY";
   }else{ box.hidden=true; return; }
   if(ft.assetIncome) $("fdAmountLabel").textContent="资产收益金额（"+baseCur+"）";
   if(baseCur===quoteCur){ box.hidden=true; return; }
-  const rate=fxRate(baseCur)/fxRate(quoteCur);
-  $("fdFxLabel").textContent=`汇率（自动带入：1 ${baseCur} = ? ${quoteCur}）`;
-  $("fdFxRate").value=rate.toFixed(6).replace(/0+$/,"").replace(/\.$/,"");
+  const rates=curFx();
+  const usable=c=>rates[c]&&!(c!=="CNY"&&rates[c]===1&&!rates._status?.[c]);
+  const rate=usable(baseCur)&&usable(quoteCur)?rates[baseCur]/rates[quoteCur]:null;
+  $("fdFxLabel").textContent=`汇率（1 ${baseCur} = ? ${quoteCur}）`;
+  $("fdFxRate").value=rate==null?"":rate.toFixed(6).replace(/0+$/,"").replace(/\.$/,"");
   box.hidden=false;
 }
 function assetById(id){ return ledger.months[activeMonth]?.balance.find(row=>row.id===id)||null; }
@@ -319,31 +395,21 @@ function refreshQtyPriceMode(){
 }
 // 清仓/还清: 用当前全部持仓/负债余额填满并锁定输入
 function applyLiquidate(){
-  const kind=$("fdKind").value;
-  const on = (kind==="sell"||kind==="repay") && $("fdLiquidate") && $("fdLiquidate").checked;
-  const setDis=(id,dis)=>{ const el=$(id); if(el) el.disabled=dis; };
-  setDis("fdQty",false); setDis("fdAmount",false); setDis("fdPrincipal",false);
+  const kind=$("fdKind").value, on=(kind==="sell"||kind==="repay")&&$("fdLiquidate").checked;
+  for(const field of ["fdQty","fdAmount","fdPrincipal"]) $(field).disabled=false;
   if(!on) return;
-  if(kind==="repay"){
-    // 编辑还款将在保存时先回滚旧本金，计算还清金额时也要加回。
-    const to=$("fdTo"); const r=to&&to.value!=="__new__"?assetById(to.value):null;
-    if(r){
-      const editId=$("flowDialog").dataset.edit;
-      const old=editId?findFlow(editId).f:null;
-      const restored=old?.kind==="repay"&&old.toAssetId===r.id?repaymentPrincipal(old):0;
-      $("fdPrincipal").value=Number(r.value||0)+restored;
-      setDis("fdPrincipal",true);
-    }
-    return;
-  }
-  // 买入/卖出的清仓针对持有端
-  const ft=FLOW_TYPES[kind];
-  const sel = ft.from==="holding"?$("fdFrom"):(ft.to==="holding"?$("fdTo"):null);
-  const r = sel&&sel.value!=="__new__"?assetById(sel.value):null;
-  if(r){
-    if(r.cls==="stock"){ $("fdQty").value=Number(r.qty||0); setDis("fdQty",true); }
-    else { $("fdAmount").value=Number(r.value||0); setDis("fdAmount",true); }
-  }
+  const id=$(kind==="repay"?"fdTo":"fdFrom")?.value;
+  if(!id||id==="__new__") return;
+  const month=ledger.months[activeMonth], date=$("fdDate").value;
+  const editId=$("flowDialog").dataset.edit;
+  const editIndex=month.flows.findIndex(flow=>flow.id===editId);
+  const prefix=structuredClone(month);
+  prefix.flows=prefix.flows.filter((flow,index)=>flow.id!==editId&&(flow.date<date||flow.date===date&&(editIndex<0||index<editIndex)));
+  try{ replayMonth(activeMonth,month,prefix,false); }catch(error){ return; }
+  const row=prefix.balance.find(asset=>asset.id===id);
+  const field=kind==="repay"?"fdPrincipal":row?.cls==="stock"?"fdQty":"fdAmount";
+  $(field).value=Math.max(0,Number(row?.cls==="stock"?row.qty:row?.value)||0);
+  $(field).disabled=true;
 }
 // 新建资产: 股票显示数量/自动更新, 固定资产不显示
 function updateNiCls(){
@@ -355,7 +421,9 @@ function updateNiCls(){
 }
 $("niAuto").addEventListener("change",()=>{ $("ni-auto-fields").style.display=$("niAuto").checked?"":"none"; });
 $("fdLiquidate").addEventListener("change",applyLiquidate);
+$("fdDate").addEventListener("change",applyLiquidate);
 $("niCls").addEventListener("change",updateNiCls);
+$("niCurrency").addEventListener("change",refreshExchangeRate);
 $("fdKind").addEventListener("change",()=>buildFlowFields(null));
 $("btnFlowCancel").addEventListener("click",()=>{ $("flowDialog").hidden=true; });
 function buildFlowDraft(){
@@ -384,7 +452,7 @@ function buildFlowDraft(){
       if(!Number.isFinite(newAsset.price)||newAsset.price<=0) throw new Error("请填写有效价格");
       newAsset.auto=$("niAuto").checked;
       if(newAsset.auto){
-        newAsset.market=$("niMarket").value; newAsset.symbol=textValue($("niSymbol").value,30);
+        newAsset.priceStatus="pending"; newAsset.market=$("niMarket").value; newAsset.symbol=textValue($("niSymbol").value,30);
         if(!newAsset.symbol) throw new Error("开启自动更新时必须填写股票代码");
       }
     }else{ newAsset.value=0; if(cls==="fixed") newAsset.account=""; }
@@ -494,6 +562,7 @@ function removeUnreferencedOpenedAssets(month){
 }
 
 $("btnFlowOk").addEventListener("click",async()=>{
+  if(flowDialogLedger!==ledger||$("flowDialog").dataset.month!==activeMonth){ alert("账本或月份已变化，请重新打开流水"); $("flowDialog").hidden=true; return; }
   let draft;
   try{ draft=buildFlowDraft(); }catch(error){ alert(error.message); return; }
   const editId=$("flowDialog").dataset.edit;
@@ -503,15 +572,11 @@ $("btnFlowOk").addEventListener("click",async()=>{
     if(editId){
       const pos=m.flows.findIndex(flow=>flow.id===editId);
       if(pos<0) throw new Error("原流水不存在");
-      applyFlow(m.flows[pos],-1); rec.id=editId; m.flows[pos]=rec;
+      rec.id=editId; m.flows[pos]=rec;
     }else{ rec.id=uid("f"); m.flows.push(rec); }
-    if(newAsset){ m.balance.push(newAsset); if(curFx()[newAsset.currency]==null) curFx()[newAsset.currency]=1; }
-    validateFlowCapacity(m,rec);
-    refreshFlowCostMetadata(m,rec);
-    applyFlow(rec,+1);
-    removeUnreferencedOpenedAssets(m);
+    if(newAsset) m.balance.push(newAsset);
   });
-  if(ok) $("flowDialog").hidden=true;
+  if(ok){ $("flowDialog").hidden=true; requestNeededQuotes(activeMonth); }
 });
 
 function renderAll(){

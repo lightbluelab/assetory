@@ -10,8 +10,8 @@ function showInstallGuide(){
 }
 function initPWA(){
   if(isMobileDevice()&&!window.matchMedia("(display-mode: standalone)").matches) $("btnInstallApp").hidden=false;
-  if(!window.isSecureContext||!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("./service-worker.js?v=20260810-v35",{scope:"./"}).then(reg=>{
+  if(location.protocol!=="https:"||!window.isSecureContext||!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("./service-worker.js?v=20261219-v36",{scope:"./"}).then(reg=>{
     reg.addEventListener("updatefound",()=>{
       const worker=reg.installing;
       if(!worker) return;
@@ -22,6 +22,15 @@ function initPWA(){
     });
   }).catch(error=>console.warn("PWA 注册失败",error));
 }
+let observedLocalMonth=localMonthKey();
+function refreshCurrentMonth(){
+  if(document.hidden||document.querySelector(".modal:not([hidden])")) return;
+  observedLocalMonth=localMonthKey();
+  prepareLedgerMonth();
+}
+document.addEventListener("visibilitychange",refreshCurrentMonth);
+window.addEventListener("focus",refreshCurrentMonth);
+setInterval(()=>{ if(localMonthKey()!==observedLocalMonth) refreshCurrentMonth(); },60000);
 window.addEventListener("beforeinstallprompt",event=>{
   event.preventDefault();
   deferredInstallPrompt=event;
@@ -57,6 +66,8 @@ $("btnCreateOk").addEventListener("click",async()=>{
   if(!name){ alert("请输入账本名称"); return; }
   if(password!==confirmPassword){ alert("两次输入的密码不一致"); return; }
   if(!HAS_FS){
+    await waitForTransaction();
+    activeMonth=null; balanceEditMode=false; flowEditMode=false;
     ledger=newLedger(name); fileHandle=null; directoryHandle=null; demoMode=false; fallbackDirty=false; encryptionKey=null; encryptionMeta=null;
     if(password){
       try{ const protectedData=await protectLedger(ledger,password); encryptionKey=protectedData.key; encryptionMeta=protectedData.meta; }
@@ -80,6 +91,7 @@ $("btnCreateOk").addEventListener("click",async()=>{
     handle = await directory.getFileHandle(filename,{create:true});
   }catch(e){ if(e.name==="AbortError") return; alert("选择本地目录失败: "+e.message); return; }
   if(!(await verifyPermission(handle,true))){ alert("未授予文件写入权限，创建失败"); return; }
+  await waitForTransaction();
   ledger = newLedger(name); demoMode=false; encryptionKey=null; encryptionMeta=null;
   if(password){
     try{ const protectedData=await protectLedger(ledger,password); encryptionKey=protectedData.key; encryptionMeta=protectedData.meta; }

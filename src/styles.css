@@ -248,7 +248,11 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
 .badge.closed{color:var(--muted);border:1px solid var(--muted)}
 .badge.short{color:var(--red);border:1px solid var(--red)}
 .fxbar{margin:14px 0;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);
-  border-radius:8px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  border-radius:8px}
+.fxbar summary{cursor:pointer;color:var(--ink);font-size:13px;line-height:1.6}
+.fxbar summary .mut{float:right}
+.fx-inputs{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.fx-warning{color:var(--amber);font-size:13px;margin:6px 0}
 .fxbar label.fx{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
 .fxbar input{padding:4px 8px}
 .newinv-box{border:1px dashed var(--line);border-radius:8px;padding:12px;margin:8px 0;background:var(--panel2)}
@@ -271,23 +275,7 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
 .banner.warn{background:rgba(245,158,11,.08);border:1px solid var(--amber);color:var(--text)}
 .banner ul{margin:8px 0 0;padding-left:20px}
 .banner li{margin:2px 0}
-.reconcile-status{margin-bottom:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:13px}
-.reconcile-status summary{display:flex;align-items:center;gap:8px;padding:8px 11px;cursor:pointer;list-style:none;color:var(--muted)}
-.reconcile-status summary::-webkit-details-marker{display:none}
-.reconcile-status summary:hover{color:var(--text)}
-.reconcile-status[open] summary{border-bottom:1px solid var(--line)}
-.reconcile-status .status-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--muted)}
-.reconcile-status .status-label{font-weight:600;color:var(--text)}
-.reconcile-status .status-detail{margin-left:auto;font-size:12px}
-.reconcile-status .status-content{padding:10px 12px;line-height:1.65}
-.reconcile-status.ok .status-dot{background:var(--green)}
-.reconcile-status.warn .status-dot{background:var(--amber)}
-.reconcile-status.danger .status-dot{background:var(--red)}
-.sync-changes{margin:8px 0 0;padding-left:19px;font-size:12px;line-height:1.55}
-.sync-changes li{margin:2px 0}
-.sync-change-details{margin:3px 0 6px;padding-left:18px;color:var(--ink)}
-.sync-change-details li{margin:1px 0}
-.sync-row{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
 
 /* 窄屏保留报表密度：摘要双列，明细表横向滚动，录入弹窗改为底部全宽。 */
 @media (max-width:720px){

@@ -31,12 +31,12 @@ ledger.months[YYYY-MM]
   balance[]       月末资产/负债；每项必须有稳定的 id
   flows[]         流水；通过 fromAssetId / toAssetId 引用资产 id
   fxRates         本月原币 -> CNY 汇率
-  opening[]       必填的显式期初快照，用于趋势、同步和对账
+  opening[]       必填的显式期初快照，新记录含投资成本，用于重放、趋势和对账
   copiedFrom      上一个来源月份（如有）
   revision        本月内容版本号
   sourceRevision  子月已接收的来源版本号
-  changeLog[]     按 revision 记录变更摘要与字段级明细，用于同步前展示差异
-  createdAt / updatedAt 仅用于展示
+  changeLog[]     按 revision 记录内部变更摘要与字段级明细
+  createdAt / updatedAt 内部时间记录
 ```
 
 
@@ -44,21 +44,23 @@ ledger.months[YYYY-MM]
 
 1. 所有账本内容修改应走 `transact()`：先克隆快照，成功后一次 `persist()`，写入失败则回滚内存数据。
 2. `validateLedger()` 与 `normalizeLedger()` 只接受最新的 `assetory-ledger-v1`，分别负责严格结构校验与无语义损失的文本/数值规范化，不推断或修复旧账本和外部非规范数据。任何用户文本渲染到 `innerHTML` 前都用 `escapeHTML` / `escapeAttr`。
-3. 流水新增或编辑必须先通过 `buildFlowDraft()` 校验，再写入并调用 `applyFlow()`；删除流水必须以 `applyFlow(flow, -1)` 回滚。新流水的金额和数量必须为正数。股票允许从零持仓建立空头，但单笔买卖不得穿过零仓，反向建仓必须拆成两笔；基金和固定资产不可超卖；还款本金不得超过当前负债余额；跨币种还款必须先通过现金转账换汇。还款金额 `amount` 为本金与利息之和，新流水以 `principalAmount` 与 `interestAmount` 保存各自金额，历史流水没有拆分字段时全部按本金计算。本金减少负债，利息计入支出，两项均减少现金。收入可流入任意非负债资产；流入股票时以数量和价格联动持仓，其余资产按金额联动。只有流入现金资产的收入计入净现金流，股票或实物激励等非现金收入只增加资产与净资产。
-4. 删除资产必须先下载备份，回滚并删除当前及后续月份的关联流水和资产，再沿继承链重建后续月份。
-5. 跨月待同步只比较 `parent.revision > child.sourceRevision`，不得再以时间戳作为判断依据。同步依赖 `rebuildChildFromParent()`；插入中间月份时必须重连原直接子月，保持单一时间链。同步提示通过 `changeLog` 展示尚未接收的修改。
+3. 流水新增或编辑必须先通过 `buildFlowDraft()` 校验；新增、编辑和删除均由 `replayMonth()` 从期初按日期及同日保存顺序重放，逐笔校验容量，重新计算成本和已实现盈亏，再调用 `applyFlowToBalance()`。新流水的金额和数量必须为正数。股票允许从零持仓建立空头，但单笔买卖不得穿过零仓，反向建仓必须拆成两笔；基金和固定资产不可超卖；还款本金不得超过当前负债余额；跨币种还款必须先通过现金转账换汇。还款金额 `amount` 为本金与利息之和，新流水以 `principalAmount` 与 `interestAmount` 保存各自金额，历史流水没有拆分字段时全部按本金计算。本金减少负债，利息计入支出，两项均减少现金。收入可流入任意非负债资产；流入股票时以数量和价格联动持仓，其余资产按金额联动。只有流入现金资产的收入计入净现金流，股票或实物激励等非现金收入只增加资产与净资产。
+4. 删除资产必须先下载备份，删除当前及后续月份的关联流水和资产，再沿继承链重放余额。
+5. 每笔事务在写入前按月份顺序沿 `copiedFrom` 链更新。父月期末变化更新子月期初，并由 `rebuildChildFromParent()` 调用统一重放，子月独立价格及汇率保留。来源版本识别旧账本遗留的未更新月份；插入中间月份重连原直接子月。容量或引用冲突时整笔回滚，版本、继承和日志留在内部。
 6. 资产类占比以总资产为分母；负债类占比以总负债绝对值为分母。净资产不是配置比例分母。
 7. 本月资产盈亏与收入/支出的净资产贡献不同：资产盈亏用于价格、汇率、买卖成本和资产收益归因；收入/支出在盈亏趋势中单列。归因、净资产变动和月面板环比统一以上一个实际月份的期末为比较基准；账本首月使用必填的 `opening` 显式期初快照。`opening` 同时是趋势、同步重建和对账的唯一首月基准，不再从期末反向推断。现金盈亏另外拆分汇率影响、资产收益和手工余额调整。估值语义由 `ASSET_CLASSES[].valuation` 统一配置：`marketPnl` 的正负调整计入资产本月盈亏，`balanceAdjustment` 作为账面修正；所有 `FLOW_TYPES[].internal` 事件保留给对账、同步和回滚，但不在日常流水表展示。
-8. 所有修改应由 `transact()` 自动生成字段级变更明细；同步提示展示余额、数量、价格、汇率和流水去向等具体差异。不得依赖时间戳判断是否需要同步。
+8. 所有修改由 `transact()` 自动生成字段级变更明细。新手工盘点流保存原币 `targetValue`，重放时动态计算 `amount = targetValue - 当时推算值`，并保留零额确认。当前月盘点时间按本地日期确定，历史月为月末，同日按保存顺序。旧估值流无 `targetValue` 时仍为相对差额，历史未记入流水的差额也按原相对差额保留。旧期初缺成本时优先使用已知来源成本或根据已有成交成本明细还原；缺明细时按期初市值估算。
 9. JSON 导入只接受规范 `assetory-ledger-v1` 数据。收入流水必须显式包含布尔值 `nonCashIncome` 和 `incomeAssetMode: "quantity" | "value"`，不得根据 `qty`、`price` 或资产类别猜测历史语义。
 10. `src/` 是唯一源码，根目录的 `index.html`、`assetory.html` 和 `guide.html` 都是构建产物。所有功能修改必须落在对应模块中，再运行构建脚本；禁止只修改生成物，否则下一次构建会覆盖变更。
 11. 在线示例由 `loadDemoLedger()` 通过相对路径请求 `assetory-demo-ledger.json`；构建脚本不得读取、拼接或内嵌该 JSON。Service Worker 必须缓存该独立资源，保证已安装 PWA 的离线示例可用。
+12. 新账本创建本地自然月，打开或返回应用时若最新月份早于当前月，只创建一个当前月并继承余额和成本。保留补录历史入口，不创建未来月，在线示例不自动追加月份。
+13. 行情按需获取，在当前月每天检查一次，创建月份、新增或配置自动资产时检查缺失或过期报价。请求按账本、月份、参数去重，返回后核对对象身份、资产 ID 和手工确认状态。FX 缺失时汇总暂估并提示，不写入默认 1，获取失败保留已有有效值。
 
 ## 关键函数
 
 - `applyFlowToBalance`：流水联动余额与成本基准。
 - `assetProfitAttribution` / `profitAttribution`：月度资产盈亏和净资产归因。
-- `rebuildChildFromParent` / `syncToNext` / `syncToAll`：跨月重建。
+- `replayMonth` / `rebuildChildFromParent` / `updateChangedMonths`：同月及跨月统一重放。
 - `reconcile`：期初、流水和期末差异检查。
 - `renderMonthPanel`：月度资产负债表、移动端紧凑卡片和流水表。
 - `renderTrendSummary` / `renderTrend`：顶部指标与趋势分析。

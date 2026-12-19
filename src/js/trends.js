@@ -284,6 +284,7 @@ function trendMonthKeys(){
 function palette(i){ const c=["#2e6f4e","#b8923f","#2f4858","#a6392f","#7d5ba6","#3d7ea6","#c77b3a","#6b8e3d","#9c5a4a","#5a6b8c"]; return c[i%c.length]; }
 function renderTrend(){
   const keys=trendMonthKeys();
+  $("trendFxWarning").hidden=true;
   const details=$("trendDetails"), body=$("trendDetailsBody");
   body.innerHTML="";
   details.ontoggle=null;
@@ -298,6 +299,8 @@ function renderTrend(){
   const months=periodAttributions(keys);
   const base=periodOpeningTotals(keys[0]), last=monthTotals(keys.at(-1));
   renderTrendSummary(base,last);
+  const previous=previousAvailableMonthKey(keys[0]);
+  $("trendFxWarning").hidden=![...keys,...(previous?[previous]:[])].some(key=>unconfirmedCurrencies(key).length);
   $("trendCharts").innerHTML=profitChart(keys,months);
   // 首次展开时复用图表的计算结果，切换日期或账本后才需要重绘。
   function updateDetails(){
@@ -639,13 +642,9 @@ function xAxisLabels(keys){
 $("trendWindow").addEventListener("change",e=>{
   trendState.win=e.target.value;
   $("trendCustom").hidden = e.target.value!=="custom";
-  if(e.target.value!=="custom") renderTrend();
+  renderTrend();
 });
-$("trendApply").addEventListener("click",()=>{
+for(const field of ["trendFrom","trendTo"]) $(field).addEventListener("change",()=>{
   trendState.from=$("trendFrom").value; trendState.to=$("trendTo").value;
   renderTrend();
-});
-$("trendRefresh").addEventListener("click",()=>{
-  renderTrend();
-  setStatus("已刷新整体趋势");
 });

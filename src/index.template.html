@@ -37,13 +37,12 @@
           <option value="all" selected>全部</option>
           <option value="custom">自定义…</option>
         </select>
-        <button class="mini" id="trendRefresh" type="button" title="重新计算并绘制趋势图">刷新趋势</button>
         <span id="trendCustom" hidden>
           <input type="month" id="trendFrom" /> ~ <input type="month" id="trendTo" />
-          <button class="mini" id="trendApply">应用</button>
         </span>
       </div>
     </div>
+    <p id="trendFxWarning" class="fx-warning" hidden>部分月份汇率待确认，趋势中的人民币金额为暂估值。</p>
     <div id="trendSummary" class="trend-summary"></div>
     <div id="trendCharts"></div>
     <details id="trendDetails" class="trend-details" hidden>
@@ -147,6 +146,7 @@
       <label class="fld" id="f-price">价格(原币) <input id="adPrice" type="number" step="any" /></label>
     </div>
     <label class="fld" id="f-value"><span>金额(原币)</span> <input id="adValue" type="number" step="any" /></label>
+    <label class="fld inline" id="f-confirm-value" style="display:none"><input id="adConfirmValue" type="checkbox" /> 确认当前价格或余额（即使数值不变）</label>
     <label class="fld inline" id="f-auto"><input id="adAuto" type="checkbox" /> 自动更新价格（月末收盘价）</label>
     <div class="grid2">
       <label class="fld" id="f-market">市场

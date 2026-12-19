@@ -73,7 +73,7 @@ document.addEventListener("click",event=>{
   if(!confirmDiscardFallbackChanges("离开当前页面")) event.preventDefault();
   else fallbackNavigationApproved=true;
 });
-async function persist(touchActiveMonth=true){
+async function persist(){
   if(!ledger) return;
   if(demoMode){
     setStatus("示例账本已修改；请点击「下载示例副本」保存为自己的 JSON");
@@ -86,13 +86,15 @@ async function persist(touchActiveMonth=true){
     renderStorageInfo();
     return;
   }
+  let w;
   try{
-    const w = await fileHandle.createWritable();
+    w = await fileHandle.createWritable();
     await w.write(JSON.stringify(await serializeLedger(),null,2));
     await w.close();
-    localStorage.setItem(LS_ACTIVE, ledger.name);
-    setStatus(`已自动保存到 ${directoryHandle?.name ? directoryHandle.name+"/" : ""}${fileHandle.name} · ${new Date().toLocaleTimeString()}`);
+    try{ localStorage.setItem(LS_ACTIVE,ledger.name); }catch(error){ console.warn("无法记录最近账本",error); }
+    setStatus(`已自动保存 · ${new Date().toLocaleTimeString()}`);
   }catch(e){
+    try{ await w?.abort(); }catch(error){ console.warn("关闭写入失败",error); }
     setStatus("保存失败: "+e.message);
     renderStorageInfo();
     throw new Error("写入文件失败："+e.message+"（可能是权限被回收，请重新用「打开 JSON」授权）");
@@ -122,6 +124,7 @@ async function useHandle(handle, {isNew, directory}={}){
     }
     nextLedger=loadLedger(obj);
   }
+  await waitForTransaction();
   // 文件解析、密码验证和结构迁移全部成功后，才切换当前运行状态。
   ledger=nextLedger;
   encryptionKey=nextEncryptionKey;
@@ -130,13 +133,14 @@ async function useHandle(handle, {isNew, directory}={}){
   directoryHandle=directory||null;
   demoMode=false;
   fallbackDirty=false;
-  activeMonth=null; balanceEditMode=false; flowEditMode=false;
+  activeMonth=ledger.months[localMonthKey()]?localMonthKey():null; balanceEditMode=false; flowEditMode=false;
   registry[ledger.name]=handle;
   await idbSet(ledger.name, handle);      // 句柄持久化,便于刷新后重开
   if(directoryHandle) await idbSet(`dir:${ledger.name}`,directoryHandle);
   localStorage.setItem(LS_ACTIVE, ledger.name);
   if(isNew) await persist();
   renderAll();
+  await prepareLedgerMonth();
 }
 
 async function openFromFile(){
@@ -168,9 +172,11 @@ async function importFallbackFile(file){
       obj=unlocked.data; nextEncryptionKey=unlocked.key; nextEncryptionMeta=unlocked.meta;
     }
     const nextLedger=loadLedger(obj);
+    await waitForTransaction();
     ledger=nextLedger; encryptionKey=nextEncryptionKey; encryptionMeta=nextEncryptionMeta;
-    fileHandle=null; directoryHandle=null; demoMode=false; fallbackDirty=false; activeMonth=null; balanceEditMode=false; flowEditMode=false;
+    fileHandle=null; directoryHandle=null; demoMode=false; fallbackDirty=false; activeMonth=ledger.months[localMonthKey()]?localMonthKey():null; balanceEditMode=false; flowEditMode=false;
     renderAll();
+    await prepareLedgerMonth();
     $("openDialog").hidden=true;
     setStatus(`已导入 ${file.name}；请使用「备份」下载编辑后的 JSON`);
   }catch(e){ alert("导入失败: "+e.message); }
@@ -182,6 +188,7 @@ async function loadDemoLedger(){
     const res=await fetch(new URL("./assetory-demo-ledger.json",location.href),{cache:"no-store"});
     if(!res.ok) throw new Error(`HTTP ${res.status}`);
     const obj=await res.json();
+    await waitForTransaction();
     ledger=loadLedger(obj); fileHandle=null; directoryHandle=null; encryptionKey=null; encryptionMeta=null;
     demoMode=true; fallbackDirty=false; activeMonth=Object.keys(obj.months).sort().at(-1)||null; balanceEditMode=false; flowEditMode=false;
     renderAll();
@@ -213,6 +220,7 @@ function openCreateDialog(){
   $("createDialog").hidden=false;
 }
 async function removeLedgerRecord(name){
+  await waitForTransaction();
   if(!registry[name]) return;
   if(ledger?.name===name&&!confirmDiscardFallbackChanges("关闭当前账本")) return;
   if(!confirm(`删除账本「${name}」的本机记录？\n不会删除磁盘上的 JSON 文件。`)) return;
@@ -229,31 +237,28 @@ async function removeLedgerRecord(name){
   setStatus(isCurrent?`已关闭并移除账本记录: ${name}`:`已移除账本记录: ${name}`);
 }
 async function renameCurrentLedger(){
+  await waitForTransaction();
   if(!ledger) return;
   const oldName=ledger.name;
   const name=(prompt("账本名称（不会修改磁盘文件名）:",oldName)||"").trim();
   if(!name||name===oldName) return;
   if(registry[name]){ alert("已有同名账本，请使用其他名称"); return; }
-  ledger.name=name;
-  try{
-    if(fileHandle) await persist();
-  }catch(error){
-    ledger.name=oldName;
-    renderAll();
-    alert("重命名失败，原名称已保留："+error.message);
-    return;
+  const account=ledger, handle=fileHandle, directory=directoryHandle;
+  if(!await transact("重命名账本",()=>{ ledger.name=name; })) return;
+  if(handle){
+    delete registry[oldName]; await idbDel(oldName); await idbDel(`dir:${oldName}`);
+    registry[name]=handle; await idbSet(name,handle);
+    if(directory) await idbSet(`dir:${name}`,directory);
   }
-  delete registry[oldName]; await idbDel(oldName); await idbDel(`dir:${oldName}`);
-  if(fileHandle){
-    registry[name]=fileHandle; await idbSet(name,fileHandle);
-    if(directoryHandle) await idbSet(`dir:${name}`,directoryHandle);
-  }
+  if(ledger!==account) return;
   localStorage.setItem(LS_ACTIVE,name);
   renderAll(); renderLedgerManager();
   setStatus("已重命名账本: "+name);
 }
 async function setLedgerPassword(){
+  await waitForTransaction();
   if(!ledger) return;
+  const account=ledger, previousKey=encryptionKey;
   if(encryptionKey){
     const oldPassword=await requestPassword({title:`验证当前密码：${ledger.name}`,hint:"修改或取消密码保护前，请先输入当前密码"});
     if(oldPassword==null) return;
@@ -268,26 +273,24 @@ async function setLedgerPassword(){
     confirm:true
   });
   if(password==null) return;
-  const previousKey=encryptionKey, previousMeta=encryptionMeta;
   try{
-    if(!password){
-      if(!encryptionKey){ setStatus("账本保持明文存储"); return; }
-      encryptionKey=null; encryptionMeta=null;
-      await persist(); renderLedgerManager();
-      setStatus("已取消密码保护，账本已恢复为明文 JSON");
-      return;
+    if(!password&&!previousKey){ setStatus("账本保持明文存储"); return; }
+    const protectedData=password?await protectLedger(account,password):null;
+    while(transactionInProgress) await transactionInProgress;
+    if(ledger!==account||encryptionKey!==previousKey){ alert("账本已变化，请重新修改密码"); return; }
+    const ok=await transact("修改账本密码",()=>{
+      encryptionKey=protectedData?.key||null; encryptionMeta=protectedData?.meta||null;
+    },{forcePersist:true});
+    if(ok){
+      renderLedgerManager();
+      setStatus(password?"已更新账本密码":"已取消密码保护，账本已恢复为明文 JSON");
     }
-    const protectedData=await protectLedger(ledger,password);
-    encryptionKey=protectedData.key; encryptionMeta=protectedData.meta;
-    await persist(); renderLedgerManager();
-    setStatus("已更新账本密码");
   }catch(e){
-    encryptionKey=previousKey; encryptionMeta=previousMeta;
-    renderLedgerManager();
     alert("设置密码失败，原密码状态已保留: "+e.message);
   }
 }
 async function backupCurrentLedger(filename){
+  await waitForTransaction();
   if(!ledger){ alert("请先打开账本"); return false; }
   try{
     const stamp=new Date().toISOString().replace(/[:.]/g,"-");
