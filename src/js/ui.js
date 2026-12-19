@@ -136,14 +136,13 @@ async function addMonth(){
 }
 
 // ---------- 渲染: 月面板 (资产负债表) ----------
-function syncBalanceColumnSpan(table){
+function syncTableColumnSpan(table){
   const visibleColumns=[...table.tHead.rows[0].cells].filter(cell=>getComputedStyle(cell).display!=="none").length;
   table.querySelectorAll("tbody td[colspan]").forEach(cell=>{ cell.colSpan=visibleColumns; });
 }
 window.addEventListener("resize",()=>{
   revealActiveMonth();
-  const table=$("monthPanel").querySelector("table.balance");
-  if(table) syncBalanceColumnSpan(table);
+  $("monthPanel").querySelectorAll("table.balance,table.flow").forEach(syncTableColumnSpan);
 });
 
 function renderMonthPanel(){
@@ -209,7 +208,7 @@ function renderMonthPanel(){
         const cls=ASSET_CLASSES[r.cls]; const cny=rowCNY(r);
         const pct = cny<0 ? (t.liab?Math.abs(cny/t.liab*100):0) : (t.assets?cny/t.assets*100:0);
         const pnl=assetPnl.rowPnl[r.id]||0;
-        const manual=field=>manualFields.has(`${r.id}:${field}`)?` <span class="badge manual" title="该字段存在未由流水解释的手动调整">手调</span>`:"";
+        const manual=field=>manualFields.has(`${r.id}:${field}`)?`<span class="badge manual" title="该字段存在未由流水解释的手动调整">手调</span> `:"";
         const manualPriceBadge=r.manualPriceAt===activeMonth
           ? ` <span class="badge manual-ok" title="本月已人工校正">✓</span>`
           : ` <button type="button" class="badge manual price-status-btn" data-price-edit="${idx}" title="需要人工维护；点击修改价格" aria-label="修改价格">✎</button>`;
@@ -228,9 +227,9 @@ function renderMonthPanel(){
           <td>${escapeHTML(r.name||"-")}${r.symbol?` <span class="mut">${escapeHTML(r.market||"")}${r.market?":":""}${escapeHTML(r.symbol)}</span>`:""} ${positionBadge(r)}</td>
           <td>${escapeHTML(cls?cls.name:r.cls)}</td>
           <td>${escapeHTML(cls&&cls.hasAccount?(r.account||"-"):"-")}</td>
-          <td class="num">${cls&&cls.hasQty?fmtQuantity(r.qty)+manual("qty"):"-"}</td>
+          <td class="num">${cls&&cls.hasQty?manual("qty")+fmtQuantity(r.qty):"-"}</td>
           <td class="num">${priceCell}</td>
-          <td class="num ${cny<0?"neg":""}">${fmtMoney(cny)}${manual("value")}</td>
+          <td class="num ${cny<0?"neg":""}">${manual("value")}${fmtMoney(cny)}</td>
           <td class="num mut">${pct.toFixed(1)}%</td>
           <td class="num">${pnlCell(pnl,r.id)}</td>
           <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格" aria-label="编辑资产">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
@@ -305,8 +304,8 @@ function renderMonthPanel(){
     table.classList.toggle("editing",editing);
     if(selector===".balance"){
       el.querySelector(".balance-mobile")?.classList.toggle("editing",editing);
-      syncBalanceColumnSpan(table);
     }
+    syncTableColumnSpan(table);
     button.textContent=editing?"完成":"编辑";
   };
   setTableEditing(".balance",$("btnBalanceEdit"),balanceEditMode);
@@ -416,7 +415,7 @@ function renderFlowSummary({inflow,outflow,net,detail}){
         <span class="cf-sub mut">现金收入 ${fmt(detail.income)} · 资产收益 ${fmt(detail.assetIncome)} · 卖出 ${fmt(detail.sell)}${detail.nonCashIncome?` · 非现金收入 ${fmt(detail.nonCashIncome)}（不计现金流）`:""}</span></div>
       <div class="cf-arrow">→</div>
       <div class="cf-item out"><span class="cf-lbl">现金流出</span><span class="cf-val num">-${amount(outflow)}</span>
-        <span class="cf-sub mut">支出 ${fmt(detail.expense)} · 买入 ${fmt(detail.buy)} · 还款 ${fmt(detail.repay)}</span></div>
+        <span class="cf-sub mut">支出 ${fmt(detail.expense)} · 买入 ${fmt(detail.buy)} · 还款本金 ${fmt(detail.repay)}</span></div>
       <div class="cf-arrow">=</div>
       <div class="cf-item net"><span class="cf-lbl">净现金流</span>
         <span class="cf-val num ${net<0?"neg":"pos"}">${net>=0?"+":""}${amount(net)}</span>
@@ -435,10 +434,20 @@ function renderFlowRows(){
     const ft=FLOW_TYPES[f.kind];
     const fromTxt = escapeHTML(f.fromAssetId ? assetLabel(f.fromAssetId) : (f.fromText||"-"));
     const toTxt   = escapeHTML(f.toAssetId ? assetLabel(f.toAssetId) : (f.toText||"-"));
-    let amt = moneyCell(f.amount,f.currency||"CNY");
-    if(f.kind==="assetIncome" && f.holdingAmount!=null && f.holdingCurrency && f.holdingCurrency!==f.currency)
-      amt = moneyCell(f.holdingAmount,f.holdingCurrency) + ' <span class="mut">→</span> ' + amt;
-    if(f.qty!=null&&f.price!=null) amt += ` <span class="mut">(${fmtQuantity(f.qty)} × ${fmtPrice(f.price)})</span>`;
+    const currency=f.currency||"CNY";
+    const amt=moneyCell(f.amount,currency);
+    const details=[];
+    if(f.qty!=null&&f.price!=null)
+      details.push(`${fmtQuantity(f.qty)} × ${fmtPrice(f.price)} ${escapeHTML(f.holdingCurrency||currency)}`);
+    if(f.holdingAmount!=null&&f.holdingCurrency&&f.holdingCurrency!==currency)
+      details.push(`原币 ${fmtFull(f.holdingAmount)} ${escapeHTML(f.holdingCurrency)}`);
+    if(f.kind==="transfer"&&f.toAmount!=null&&f.toCurrency&&f.toCurrency!==currency)
+      details.push(`到账 ${fmtFull(f.toAmount)} ${escapeHTML(f.toCurrency)}`);
+    if(f.kind==="repay"){
+      details.push(`本金 ${fmtFull(repaymentPrincipal(f))} · 利息 ${fmtFull(repaymentInterest(f))}`);
+    }
+    const manualNote=escapeHTML(f.note||"");
+    const note=details.length?`<span class="mut flow-detail">${details.join(" · ")}</span>${manualNote?`<br>${manualNote}`:""}`:manualNote;
     const typeCell = escapeHTML(ft?ft.name:f.kind) + (f.subcat?` <span class="mut">/${escapeHTML(f.subcat)}</span>`:"");
     const direction=f.kind==="valuation"?(Number(f.amount||0)>=0?"flow-in":"flow-out"):(f.kind==="income"||f.kind==="assetIncome"||f.kind==="sell")?"flow-in":((f.kind==="expense"||f.kind==="buy"||f.kind==="repay")?"flow-out":"");
     return `<tr>
@@ -447,7 +456,7 @@ function renderFlowRows(){
       <td>${fromTxt}<span class="flow-route-mobile">→ ${toTxt}</span></td>
       <td>${toTxt}</td>
       <td class="num ${direction}">${amt}</td>
-      <td>${escapeHTML(f.note||"")}</td>
+      <td>${note}</td>
       <td class="ops">${f.kind==="valuation"?"":`<button class="mini" data-fedit="${escapeAttr(f.id)}">编辑</button>`}<button class="mini danger" data-fdel="${escapeAttr(f.id)}">删</button></td>
     </tr>`;
   }).join("");

@@ -6,14 +6,20 @@ function contributionLabel(name){
   return name.startsWith("资产·")?name.slice(3):name;
 }
 function balanceTotals(balance,fxRates){
-  let net=0, assets=0, liab=0;
+  let net=0, assets=0, liab=0, investments=0, cash=0;
   (balance||[]).forEach(row=>{
     const sign=ASSET_CLASSES[row.cls]?.sign||1;
     const rate=Number(fxRates?.[row.currency||"CNY"]||1);
     const value=rowNative(row)*rate*sign;
-    net+=value; if(value<0) liab+=value; else assets+=value;
+    net+=value;
+    if(row.cls==="cash") cash+=value;
+    if(value<0) liab+=value;
+    else {
+      assets+=value;
+      if(row.cls==="stock"||row.cls==="fund") investments+=value;
+    }
   });
-  return {net,assets,liab};
+  return {net,assets,liab,investments,cash};
 }
 // 期初是账本的显式数据，不再从期末反向猜测。快照只保存会变化的数值字段，
 // 展示和汇总所需的分组、币种等元数据从当月资产行合并。
@@ -204,9 +210,14 @@ function assetProfitAttribution(mKey,prevKey,positions=new Map()){
       // 转入端以实际转出款为人民币成本，成交汇率与月末汇率的差额属于现金汇兑。
       offset(to,flow.toAmount??amount,value);
     }else if(flow.kind==="repay"){
+      const principal=repaymentPrincipal(flow);
+      const rate=fxRate(flow.currency||"CNY",mKey);
+      const principalCNY=principal*rate;
       offset(from,-amount,-value);
-      offset(to,-amount,value);
-      to.repay=(to.repay||0)+value;
+      offset(to,-principal,principalCNY);
+      to.repay=(to.repay||0)+principalCNY;
+      const interest=repaymentInterest(flow);
+      if(interest) contribute("支出",-interest*rate);
     }else if(flow.kind==="valuation"){
       if(to.row.cls==="fund" || to.row.cls==="fixed") to.events.push({flow,units:amount});
       if(to.row.cls==="fund") to.valuations=(to.valuations||0)+amount;
@@ -285,7 +296,8 @@ function renderTrend(){
     return;
   }
   const months=periodAttributions(keys);
-  renderTrendSummary(keys);
+  const base=periodOpeningTotals(keys[0]), last=monthTotals(keys.at(-1));
+  renderTrendSummary(base,last);
   $("trendCharts").innerHTML=profitChart(keys,months);
   // 首次展开时复用图表的计算结果，切换日期或账本后才需要重绘。
   function updateDetails(){
@@ -331,33 +343,21 @@ document.addEventListener("mouseout", e=>{
   if(tip) tip.style.display="none"; if(line) line.style.display="none";
 });
 
-function renderTrendSummary(keys){
-  // 窗口从账本首月开始时，直接使用显式期初快照。
-  const base=periodOpeningTotals(keys[0]), last=monthTotals(keys[keys.length-1]);
-  // 窗口内现金流合计
-  let inflow=0, outflow=0;
-  keys.forEach(k=>{ const totals=cashFlowTotals(k); inflow+=totals.inflow; outflow+=totals.outflow; });
-  const net=inflow-outflow;
+function renderTrendSummary(base,last){
   const signed=(n)=>`${n>0?"+":""}${amount(n)}`;
   const changeCard=(label,cur,b)=>{
     const d=cur-b, tone=d>0?"pos":d<0?"neg":"neutral";
     return `<div class="card trend-card ${tone}">
-      <div class="change-label"><span>${label}</span><span>窗口变化</span></div>
+      <div class="change-label"><span>${label}</span></div>
       <div class="change-value num ${tone==="neutral"?"":tone}">${signed(d)}</div>
       <div class="change-meta"><span>期初 ${amount(b)}</span><span>期末 ${amount(cur)}</span></div>
     </div>`;
   };
-  const cashTone=net>0?"pos":net<0?"neg":"neutral";
-  const cashCard=`<div class="card trend-card ${cashTone}">
-    <div class="change-label"><span>净现金流</span><span>窗口累计</span></div>
-    <div class="change-value num ${cashTone==="neutral"?"":cashTone}">${signed(net)}</div>
-    <div class="change-meta"><span>流入 ${amount(inflow)}</span><span>流出 ${amount(outflow)}</span></div>
-  </div>`;
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
     ${changeCard("净资产", last.net, base.net)}
     ${changeCard("总资产", last.assets, base.assets)}
-    ${changeCard("总负债", last.liab, base.liab)}
-    ${cashCard}
+    ${changeCard("投资资产", last.investments, base.investments)}
+    ${changeCard("可用现金流", last.cash, base.cash)}
   </div>`;
 }
 
@@ -408,10 +408,13 @@ function periodProfitDetails(keys,months=periodAttributions(keys)){
   for(const {m:key,entries} of months){
     const first=key===keys[0], last=key===keys.at(-1);
     for(const flow of ledger.months[key].flows){
-      const categories=cashCategories[flow.kind];
+      const categories=cashCategories[flow.kind==="repay"?"expense":flow.kind];
       if(!categories) continue;
-      const name=flow.subcat||"未分类";
-      categories.set(name,(categories.get(name)||0)+flowCNY(flow,key));
+      const isRepay=flow.kind==="repay";
+      const value=isRepay?repaymentInterest(flow)*fxRate(flow.currency||"CNY",key):flowCNY(flow,key);
+      if(isRepay&&!value) continue;
+      const name=isRepay?"利息":flow.subcat||"未分类";
+      categories.set(name,(categories.get(name)||0)+value);
     }
     for(const entry of entries){
       const {row}=entry;
@@ -525,7 +528,7 @@ function renderTrendDetails(keys,months){
   const loanTable=loans.size?`<div class="detail-table-wrap detail-loans"><table class="profit-detail-table detail-cash-table" aria-label="负债与还款">
     <thead><tr><th scope="col">负债与还款</th><th scope="col">期初欠款</th><th scope="col">期末欠款</th><th scope="col">区间已还本金</th></tr></thead>
     <tbody>${loanRows}</tbody><tfoot><tr><th scope="row">合计</th>${loanCells(loanTotals)}</tr></tfoot></table></div>
-    <p class="hint">本金还款单列。利息可通过支出流水归类。</p>`:"";
+    <p class="hint">已还本金减少欠款，利息计入下方支出分类。</p>`:"";
   const categoryTable=(kind,label)=>{
     const categories=[...cashCategories[kind]].sort(([a],[b])=>a.localeCompare(b,"zh-CN"));
     const sign=kind==="expense"?-1:1;

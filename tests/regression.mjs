@@ -47,6 +47,16 @@ checkTrends(()=>{
   ledger={months:{"2026-01":{balance:[cash],opening:[{...cash,value:40}],fxRates:{CNY:1}}}};
   assert.equal(periodOpeningTotals("2026-01").net,40);
   assert.equal(periodOpeningTotals("2026-03").net,100);
+  assert.equal(periodOpeningTotals("2026-01").cash,40);
+  assert.equal(periodOpeningTotals("2026-03").cash,100);
+  assert.equal(monthTotals("2026-01").investments,0);
+  const totals=balanceTotals([cash,{cls:"stock",qty:2,price:10,currency:"USD"},{cls:"stock",qty:-2,price:10,currency:"USD"},
+    {cls:"fund",value:50},{cls:"fixed",value:1000},{cls:"liability",value:200}],{USD:7});
+  assert.deepEqual(totals,{investments:190,cash:100,assets:1290,liab:-340,net:950});
+  renderTrendSummary(periodOpeningTotals("2026-01"),monthTotals("2026-01"));
+  assert.match($("trendSummary").innerHTML,/投资资产.*期初.*完整金额：0.*期末.*完整金额：0/s);
+  assert.match($("trendSummary").innerHTML,/可用现金流.*完整金额：60.*期初.*完整金额：40.*期末.*完整金额：100/s);
+  assert.doesNotMatch($("trendSummary").innerHTML,/金融资产|总负债|净现金流|窗口变化|窗口累计/);
   const year=new Date().getFullYear();
   ledger.months={[year+"-01"]:{},[year+1+"-01"]:{}};
   trendState.win="ytd";
@@ -148,6 +158,66 @@ checkTrends(()=>{
     }
   }
   assert.equal(JSON.stringify(ledger),before);
+});
+
+// 历史还款按全额本金处理，编辑拆分后只调整本金余额，且利息进入支出。
+checkTrends(()=>{
+  ledger=newLedger("还款测试");
+  const jan=newMonth(), feb=newMonth();
+  const cash={id:"c",cls:"cash",name:"现金",currency:"USD",group:"现金",account:"",value:1000};
+  const loan={id:"l",cls:"liability",name:"房贷",currency:"USD",group:"房贷",account:"",value:300};
+  jan.balance=[cash,loan];
+  jan.opening=jan.balance.map(balanceSnapshotRow);
+  jan.fxRates.USD=7;
+  ledger.months={"2026-01":jan,"2026-02":feb};
+  const old={id:"old",kind:"repay",date:"2026-01-05",fromAssetId:"c",toAssetId:"l",currency:"USD",amount:100};
+  jan.flows=[old];
+  applyFlowToBalance(jan.balance,old,1);
+  assert.equal(repaymentPrincipal(old),100);
+  assert.equal(cashFlowTotals("2026-01").detail.expense,0);
+  assert.doesNotThrow(()=>loadLedger(ledger));
+
+  feb.copiedFrom="2026-01";
+  feb.fxRates.USD=8;
+  const principalOnly={...old,id:"principal",date:"2026-02-05",amount:200,principalAmount:200,interestAmount:0};
+  const interestOnly={...old,id:"interest",date:"2026-02-06",amount:20,principalAmount:0,interestAmount:20};
+  assert.doesNotThrow(()=>validateFlowCapacity(jan,{...principalOnly,amount:220,interestAmount:20}));
+  assert.throws(()=>validateFlowCapacity(jan,{...principalOnly,amount:201,principalAmount:201}),/本金超过/);
+  const expenseInterest={id:"expense-interest",kind:"expense",date:"2026-02-07",fromAssetId:"c",currency:"USD",amount:10,subcat:"利息"};
+  feb.flows=[principalOnly,interestOnly,expenseInterest];
+  rebuildChildFromParent("2026-01","2026-02");
+  assert.deepEqual(feb.balance.map(row=>row.value),[670,0]);
+  assert.doesNotThrow(()=>validateFlowCapacity(feb,interestOnly));
+
+  const edited={...old,principalAmount:75,interestAmount:25};
+  applyFlowToBalance(jan.balance,old,-1);
+  jan.flows[0]=edited;
+  applyFlowToBalance(jan.balance,edited,1);
+  assert.deepEqual(jan.balance.map(row=>row.value),[900,225]);
+  assert.deepEqual(reconcile("2026-01").issues,[]);
+  const monthly=cashFlowTotals("2026-01");
+  assert.deepEqual([monthly.detail.repay,monthly.detail.expense,monthly.outflow],[525,175,700]);
+  const attribution=profitAttribution("2026-01",null);
+  assert.equal(attribution.netDelta,-175);
+  assert.equal(attribution.deltas["支出"],-175);
+  assert.equal(attribution.deltas["未解释调整"],undefined);
+  assert.match(flowChangeSummary(edited,jan,"修改后"),/本金 75，利息 25/);
+  rebuildChildFromParent("2026-01","2026-02");
+  assert.deepEqual(feb.balance.map(row=>row.value),[670,25]);
+  assert.deepEqual(reconcile("2026-02").issues,[]);
+  assert.equal(profitAttribution("2026-02","2026-01").deltas["未解释调整"],undefined);
+  const period=periodProfitDetails(monthKeys());
+  assert.equal(period.loans.get("l").repay,2125);
+  assert.deepEqual([...period.cashCategories.expense],[["利息",415]]);
+  assert.equal(loadLedger(ledger).months["2026-01"].flows[0].interestAmount,25);
+  const invalid=structuredClone(ledger);
+  invalid.months["2026-01"].flows[0].interestAmount=101;
+  assert.throws(()=>loadLedger(invalid),/本金或利息金额无效/);
+  applyFlowToBalance(jan.balance,edited,-1);
+  assert.deepEqual(jan.balance.map(row=>row.value),[1000,300]);
+  const decimal=[{...cash,value:1},{...loan,value:0.1}];
+  applyFlowToBalance(decimal,{...old,amount:0.1+0.2,principalAmount:0.1,interestAmount:0.2},1);
+  assert.equal(decimal[1].value,0);
 });
 
 // 区间明细复用月度归因，合并交易盈亏和资产收益，单列收支与贷款。
@@ -369,12 +439,29 @@ checkTrends(()=>{
   const context={
     ledger:{months:{"2026-02":{balance:[],flows:[{id:"internal-value",kind:"valuation",date:"2026-02-28",amount:20,currency:"CNY"},{id:"visible-income",kind:"income",date:"2026-02-28",amount:10,currency:"CNY"}]}}}, activeMonth:"2026-02",
     isInternalFlow:flow=>flow.kind==="valuation", FLOW_TYPES:{valuation:{name:"手工估值调整"},income:{name:"收入"}}, assetLabel:id=>id,
-    escapeHTML:String, escapeAttr:String, moneyCell:value=>String(value), fmtQuantity:String, fmtPrice:String
+    escapeHTML:String, escapeAttr:String, moneyCell:(value,currency)=>`${value} ${currency}`, fmtQuantity:String, fmtPrice:String, fmtFull:String,
+    repaymentPrincipal:flow=>flow.principalAmount, repaymentInterest:flow=>flow.interestAmount
   };
   vm.createContext(context); vm.runInContext(code,context);
   const html=vm.runInContext("renderFlowRows()",context);
-  assert.doesNotMatch(html,/internal-value|>20</);
-  assert.match(html,/visible-income|>10</);
+  assert.doesNotMatch(html,/internal-value|>20 CNY</);
+  assert.match(html,/visible-income/);
+  assert.match(html,/>10 CNY</);
+  const detailCases=[
+    [{kind:"buy",amount:100,qty:2,price:50},"2 × 50 CNY"],
+    [{kind:"sell",amount:700,qty:2,price:50,holdingAmount:100,holdingCurrency:"USD"},"2 × 50 USD · 原币 100 USD"],
+    [{kind:"income",amount:100,qty:2,price:50},"2 × 50 CNY"],
+    [{kind:"assetIncome",amount:700,holdingAmount:100,holdingCurrency:"USD"},"原币 100 USD"],
+    [{kind:"transfer",amount:700,toAmount:100,toCurrency:"USD"},"到账 100 USD"],
+    [{kind:"repay",amount:700,principalAmount:600,interestAmount:100},"本金 600 · 利息 100"],
+    [{kind:"expense",amount:100},""]
+  ];
+  for(const [flow,detail] of detailCases){
+    context.ledger.months["2026-02"].flows=[{...flow,id:"test",date:"2026-02-28",currency:"CNY",note:"手填备注"}];
+    const row=vm.runInContext("renderFlowRows()",context);
+    assert.ok(row.includes(`>${flow.amount} CNY</td>`));
+    assert.ok(row.includes(detail?`<td><span class="mut flow-detail">${detail}</span><br>手填备注</td>`:"<td>手填备注</td>"));
+  }
 }
 
 // 完整金额保留小数，币种文本进入 HTML 前必须转义。

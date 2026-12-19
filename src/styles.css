@@ -57,10 +57,8 @@ h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
 .trend-summary .trend-card.neg::before{background:var(--red)}
 .trend-summary .trend-card.neutral::before{background:var(--muted)}
 .trend-summary .change-label{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;letter-spacing:.3px}
-.trend-summary .change-label span:last-child{font-size:10px;letter-spacing:.5px;text-transform:uppercase}
 .trend-summary .change-value{font-family:var(--serif);font-size:28px;font-weight:600;line-height:1.2;margin-top:5px}
 .trend-summary .change-meta{display:flex;justify-content:space-between;gap:10px;margin-top:8px;color:var(--muted);font-size:12px}
-.trend-summary .change-meta b{font-weight:600}
 .profit-summary{margin:0 0 12px}
 .profit-summary .cards{grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:0}
 .profit-summary .card{padding:11px 12px}
@@ -128,26 +126,37 @@ table{width:100%;min-width:920px;border-collapse:collapse;margin:0;background:tr
 .balance :is(th,td):nth-child(2){width:9%}
 .balance :is(th,td):nth-child(3){width:11%}
 .balance :is(th,td):nth-child(4){width:8%}
-.balance :is(th,td):nth-child(5){width:14%}
+.balance :is(th,td):nth-child(5){width:17%;padding-right:32px}
 .balance :is(th,td):nth-child(6){width:15%}
 .balance :is(th,td):nth-child(7){width:7%}
-.balance :is(th,td):nth-child(8){width:13%}
+.balance :is(th,td):nth-child(8){width:11%}
 .balance :is(th,td):nth-child(9){width:9%}
-.balance tbody tr:not(.group-head) td:first-child{overflow:hidden;text-overflow:ellipsis}
+.balance td:nth-child(-n+3),.balance td:nth-child(n+4):nth-child(-n+8){white-space:normal;overflow-wrap:anywhere}
+.balance td:nth-child(5){position:relative}
+.balance td:nth-child(5)>.badge{position:absolute;right:9px;top:50%;transform:translateY(-50%);margin:0}
+.balance .money{min-width:0;max-width:100%;flex-wrap:wrap}
 .balance.editing{min-width:1080px}
-.balance.editing :is(th,td):nth-child(8){width:14%;min-width:10ch}
+.balance.editing :is(th,td):nth-child(8){min-width:10ch}
 .balance.editing :is(th,td):nth-child(9){width:104px;min-width:104px}
-.balance.editing .ops{flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:3px}
+.balance.editing .ops{justify-content:center;flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:3px}
 .icon-btn{width:28px;height:28px;padding:0;display:inline-grid;place-items:center;line-height:1;font-size:15px}
 #assetDialog :is(input,select):disabled{background:#e9e2d3;color:var(--muted);border-style:dashed;opacity:1;cursor:not-allowed}
 #assetDialog .fld:has(:disabled)::after{content:"只读";display:inline-block;margin-left:6px;color:var(--muted);font-size:10px}
 th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums lining-nums}
 th:first-child,td:first-child{text-align:left}
 thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.5px;text-transform:uppercase;border-bottom:1.5px solid var(--text)}
-.balance :is(th,td):nth-child(2),.balance :is(th,td):nth-child(3){text-align:center}
-.balance :is(th,td):nth-child(n+4):nth-child(-n+8),.balance :is(th,td):nth-child(9){text-align:right}
-.flow :is(th,td):nth-child(1),.flow :is(th,td):nth-child(2),.flow :is(th,td):nth-child(3),.flow :is(th,td):nth-child(4),.flow :is(th,td):nth-child(6){text-align:left}
-.flow :is(th,td):nth-child(5),.flow :is(th,td):nth-child(7){text-align:right}
+.balance :is(th,td):nth-child(-n+3),.flow :is(th,td):nth-child(-n+4),.flow :is(th,td):nth-child(6){text-align:left}
+.balance :is(th,td):nth-child(9),.flow :is(th,td):nth-child(7){text-align:center}
+.flow{table-layout:fixed;min-width:860px}
+.flow.editing{min-width:966px}
+.flow :is(th,td):nth-child(1){width:108px}
+.flow :is(th,td):nth-child(2){width:11%}
+.flow :is(th,td):nth-child(3),.flow :is(th,td):nth-child(4),.flow :is(th,td):nth-child(5){width:17%}
+.flow :is(th,td):nth-child(7){width:106px}
+.flow td:nth-child(n+2):nth-child(-n+6){white-space:normal;overflow-wrap:anywhere}
+.flow .money{min-width:0;max-width:100%;flex-wrap:wrap}
+.flow.editing .ops{display:table-cell}
+.flow .ops button+button{margin-left:4px}
 .balance:not(.editing) :is(th,td):nth-child(9),.flow:not(.editing) :is(th,td):nth-child(7){display:none}
 .balance-mobile{display:none}
 .balance-mobile .mobile-group{margin:10px 0 4px;font-family:var(--serif);font-weight:700}
@@ -158,6 +167,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .balance-mobile .mobile-ops{display:none;justify-content:flex-end;gap:5px;margin-top:8px}
 .balance-mobile.editing .mobile-ops{display:flex}
 .flow-route-mobile{display:none}
+.flow-detail{font-weight:400}
 .trend-details{margin-top:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .trend-details summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;
   border-radius:inherit;cursor:pointer;font-weight:600}
@@ -169,7 +179,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .trend-details-body{padding:0 14px 14px}
 .detail-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
 .profit-detail-table{margin:0}
-.profit-detail-table th,.profit-detail-table td{padding:5px 9px;text-align:right;white-space:nowrap}
+.profit-detail-table th,.profit-detail-table td{padding:5px 9px;white-space:nowrap}
 .profit-detail-table :is(th,td):first-child{text-align:left;white-space:normal;overflow-wrap:anywhere}
 .profit-detail-table tr>th:first-child{position:sticky;left:0;background:var(--panel);min-width:110px;max-width:200px}
 .profit-detail-table thead th,.profit-detail-table thead th:first-child,
@@ -188,7 +198,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .subtotal .subtotal-label{text-align:left}
 .subtotal .subtotal-amount,.subtotal .subtotal-pct{text-align:right}
 .money{display:inline-flex;align-items:baseline;justify-content:flex-end;gap:5px;min-width:12ch}
-.currency-code{color:var(--muted);font-size:10px;font-family:-apple-system,"Segoe UI",sans-serif;letter-spacing:.4px}
+.currency-code{color:var(--muted);font-size:10px;font-family:-apple-system,"Segoe UI",sans-serif;letter-spacing:.4px;min-width:3.6ch;text-align:left}
 .num{font-variant-numeric:tabular-nums}
 .pos{color:var(--green)} .neg{color:var(--red)}
 .pnl-zero{color:var(--muted)}
@@ -295,7 +305,6 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   .trend-summary .trend-card,.card{padding:12px}
   .trend-summary .change-value,.card .value{font-size:21px}
-  .trend-summary .change-label span:last-child{display:none}
   .chart-block{padding:13px 12px;margin-top:12px}
   .chart-svg{height:170px}
   .legend{gap:8px 12px}
@@ -308,20 +317,18 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .table-wrap{margin-left:-2px;margin-right:-2px;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
   .balance{min-width:770px}
   .balance.editing{min-width:860px}
-  .flow{min-width:620px;table-layout:fixed}
-  .balance :is(th,td):nth-child(3),.flow :is(th,td):nth-child(6){display:none}
+  .flow{min-width:760px}
+  .flow.editing{min-width:866px}
+  .balance :is(th,td):nth-child(3){display:none}
   .balance :is(th,td):nth-child(1){width:16%}
   .balance :is(th,td):nth-child(2){width:9%}
   .balance :is(th,td):nth-child(4){width:9%}
-  .balance :is(th,td):nth-child(5){width:15%}
+  .balance :is(th,td):nth-child(5){width:18%}
   .balance :is(th,td):nth-child(6){width:17%}
   .balance :is(th,td):nth-child(7){width:7%}
   .balance :is(th,td):nth-child(8){width:14%}
   .balance :is(th,td):nth-child(9){width:13%}
-  .flow :is(th,td):nth-child(1){width:12%}
-  .flow :is(th,td):nth-child(2){width:12%}
-  .flow :is(th,td):nth-child(3),.flow :is(th,td):nth-child(4){width:22%}
-  .flow :is(th,td):nth-child(5){width:17%}
+  .flow :is(th,td):nth-child(1){width:96px}
   th,td{padding:8px 9px}
   .fxbar{gap:8px;padding:10px}
   .fxbar>span{width:100%}
@@ -341,7 +348,8 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .table-wrap{margin-left:-4px;margin-right:-4px}
   .balance-table-wrap{display:none}
   .balance-mobile{display:block}
-  .flow{min-width:430px;font-size:11px}
+  .flow{min-width:480px;font-size:11px}
+  .flow.editing{min-width:586px}
   .balance :is(th,td):nth-child(2),.flow :is(th,td):nth-child(4){display:none}
   .balance :is(th,td):nth-child(1){width:19%}
   .balance :is(th,td):nth-child(4){width:10%}
@@ -350,11 +358,11 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .balance :is(th,td):nth-child(7){width:7%}
   .balance :is(th,td):nth-child(8){width:17%}
   .balance :is(th,td):nth-child(9){width:14%}
-  .flow :is(th,td):nth-child(1){width:15%}
-  .flow :is(th,td):nth-child(2){width:15%}
-  .flow :is(th,td):nth-child(3){width:30%;white-space:normal}
-  .flow :is(th,td):nth-child(5){width:21%}
-  .flow :is(th,td):nth-child(7){width:19%}
+  .flow :is(th,td):nth-child(1){width:80px}
+  .flow :is(th,td):nth-child(2){width:64px}
+  .flow :is(th,td):nth-child(3){width:135px}
+  .flow :is(th,td):nth-child(5){width:100px}
+  .flow .flow-detail{font-size:11px}
   .balance .money,.flow .money{min-width:0;gap:3px}
   .flow th:nth-child(3){font-size:0}
   .flow th:nth-child(3)::after{content:"资金方向";font-size:11px}

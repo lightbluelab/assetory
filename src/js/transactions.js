@@ -1,5 +1,8 @@
 // ---------- 流水 → 资产负债 联动引擎 ----------
 function flowAmount(f){ return Number(f.amount||0); }  // 保存时已算好(股票=数量×价格; 其它=直填)
+// 还款 amount 为总付款，分别保留录入的本金和利息，旧流水全部视为本金。
+function repaymentInterest(f){ return f.interestAmount??0; }
+function repaymentPrincipal(f){ return f.principalAmount??flowAmount(f); }
 function holdingFlowAmount(f){ return Number(f.holdingAmount!=null?f.holdingAmount:f.amount||0); }
 function incomeUsesQuantity(f,target){
   return target?.cls==="stock"&&f.incomeAssetMode==="quantity";
@@ -25,7 +28,7 @@ function applyFlowToBalance(balance,f,sign){
     case "transfer": addVal(f.fromAssetId,-amt*sign); addVal(f.toAssetId,+toAmt*sign); break;
     case "buy": addVal(f.fromAssetId,-amt*sign); addHolding(f.toAssetId,q,holdAmt,+sign); addCost(f.toAssetId,(Number(f.costAddedCNY||0)-Number(f.costReductionCNY||0))*sign); break;
     case "sell": addVal(f.toAssetId,+amt*sign); addHolding(f.fromAssetId,q,holdAmt,-sign); addCost(f.fromAssetId,(Number(f.costAddedCNY||0)-Number(f.costReductionCNY||0))*sign); break;
-    case "repay": addVal(f.fromAssetId,-amt*sign); addVal(f.toAssetId,-amt*sign); break;
+    case "repay": addVal(f.fromAssetId,-amt*sign); addVal(f.toAssetId,-repaymentPrincipal(f)*sign); break;
     case "valuation": addVal(f.toAssetId,+amt*sign); break;
   }
 }
@@ -149,7 +152,7 @@ function reconcile(mKey){
                      const hold=f.toAssetId; if(hold){ if(isFixed(hold)) dVal[hold]=(dVal[hold]||0)+h; else dQty[hold]=(dQty[hold]||0)+q; } break; }
       case "sell": { const c=f.toAssetId; if(c)dVal[c]=(dVal[c]||0)+a;
                      const hold=f.fromAssetId; if(hold){ if(isFixed(hold)) dVal[hold]=(dVal[hold]||0)-h; else dQty[hold]=(dQty[hold]||0)-q; } break; }
-      case "repay":{ const c=f.fromAssetId,l=f.toAssetId; if(c)dVal[c]=(dVal[c]||0)-a; if(l)dVal[l]=(dVal[l]||0)-a; break; }
+      case "repay":{ const c=f.fromAssetId,l=f.toAssetId; if(c)dVal[c]=(dVal[c]||0)-a; if(l)dVal[l]=(dVal[l]||0)-repaymentPrincipal(f); break; }
       case "valuation":{ const id=f.toAssetId; if(id) dVal[id]=(dVal[id]||0)+a; break; }
     }
   });
@@ -205,6 +208,8 @@ function openFlowDialog(id){
   $("fdKind").value=f.kind||"expense";
   $("fdDate").value=f.date||(activeMonth+"-01");
   $("fdAmount").value=f.kind==="assetIncome"&&f.holdingAmount!=null?f.holdingAmount:(f.amount!=null?f.amount:"");
+  $("fdPrincipal").value=f.kind==="repay"?repaymentPrincipal(f):"";
+  $("fdInterest").value=f.kind==="repay"?(f.interestAmount??""):"";
   $("fdQty").value=f.qty!=null?f.qty:"";
   $("fdPrice").value=f.price!=null?f.price:"";
   $("fdNote").value=f.note||"";
@@ -300,16 +305,16 @@ function flowUsesQtyPrice(){
   return $("fdKind").value==="income"&&!holdingIsFixed();
 }
 function refreshQtyPriceMode(){
-  const ft=FLOW_TYPES[$("fdKind").value];
   const kind=$("fdKind").value;
   // 清仓仅适用于卖出，还清仅适用于还款。
   const canLiq = kind==="sell"||kind==="repay";
   $("fd-liquidate").hidden = !canLiq;
-  $("fdLiqLabel").textContent = kind==="repay" ? "还清（结清对方全部余额）" : "清仓（全部卖出当前持仓）";
+  $("fdLiqLabel").textContent = kind==="repay" ? "还清（结清全部本金）" : "清仓（全部卖出当前持仓）";
   if(!canLiq && $("fdLiquidate")) $("fdLiquidate").checked=false;
   const usesQtyPrice=flowUsesQtyPrice();
   $("fd-qp").style.display=usesQtyPrice?"":"none";
-  $("fd-amount").style.display=usesQtyPrice?"none":"";
+  $("fd-amount").style.display=usesQtyPrice||kind==="repay"?"none":"";
+  $("fd-repay").style.display=kind==="repay"?"":"none";
   applyLiquidate();
 }
 // 清仓/还清: 用当前全部持仓/负债余额填满并锁定输入
@@ -317,11 +322,18 @@ function applyLiquidate(){
   const kind=$("fdKind").value;
   const on = (kind==="sell"||kind==="repay") && $("fdLiquidate") && $("fdLiquidate").checked;
   const setDis=(id,dis)=>{ const el=$(id); if(el) el.disabled=dis; };
-  if(!on){ setDis("fdQty",false); setDis("fdAmount",false); return; }
+  setDis("fdQty",false); setDis("fdAmount",false); setDis("fdPrincipal",false);
+  if(!on) return;
   if(kind==="repay"){
-    // 还清: 流入方是负债, 填其当前余额(负债 value 记为正)
+    // 编辑还款将在保存时先回滚旧本金，计算还清金额时也要加回。
     const to=$("fdTo"); const r=to&&to.value!=="__new__"?assetById(to.value):null;
-    if(r){ $("fdAmount").value=Number(r.value||0); setDis("fdAmount",true); }
+    if(r){
+      const editId=$("flowDialog").dataset.edit;
+      const old=editId?findFlow(editId).f:null;
+      const restored=old?.kind==="repay"&&old.toAssetId===r.id?repaymentPrincipal(old):0;
+      $("fdPrincipal").value=Number(r.value||0)+restored;
+      setDis("fdPrincipal",true);
+    }
     return;
   }
   // 买入/卖出的清仓针对持有端
@@ -386,7 +398,16 @@ function buildFlowDraft(){
   if(kind==="repay"&&(from.asset?.currency||"CNY")!==(to.asset?.currency||"CNY")) throw new Error("跨币种还款请先转账换汇，再从同币种现金账户还款");
   const rec={kind,date,note:textValue($("fdNote").value,240)};
   if(ft.subcat) rec.subcat=textValue($("fdSubcat").value,80);
-  if(usesQtyPrice){
+  if(kind==="repay"){
+    const readOptional=(id,label)=>$(id).value.trim()?parseArithmetic($(id).value,label):0;
+    const principal=readOptional("fdPrincipal","本金");
+    const interest=readOptional("fdInterest","利息");
+    rec.amount=principal+interest;
+    if(principal<0||interest<0||!Number.isFinite(rec.amount)||rec.amount<=0)
+      throw new Error("本金和利息不能为负数，至少填写一项大于 0 的金额");
+    rec.principalAmount=principal;
+    rec.interestAmount=interest;
+  }else if(usesQtyPrice){
     rec.qty=Number($("fdQty").value); rec.price=Number($("fdPrice").value); rec.amount=rec.qty*rec.price;
     if(!Number.isFinite(rec.qty)||!Number.isFinite(rec.price)||rec.qty<=0||rec.price<=0) throw new Error("数量和价格必须大于 0");
   }else{
@@ -463,7 +484,8 @@ function validateFlowCapacity(month,rec){
   }else if(rec.kind==="repay"){
     const liability=assetByFlow(month,rec,"to");
     if(!liability) throw new Error("还款负债不存在");
-    if(flowAmount(rec)>Number(liability.value||0)+EPS) throw new Error(`还款金额超过当前负债余额（可还 ${fmtFull(liability.value)}）`);
+    const principal=repaymentPrincipal(rec);
+    if(principal>0&&principal>Number(liability.value||0)+EPS) throw new Error(`还款本金超过当前负债余额（可还 ${fmtFull(liability.value)}）`);
   }
 }
 function removeUnreferencedOpenedAssets(month){

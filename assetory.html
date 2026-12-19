@@ -71,10 +71,8 @@ h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
 .trend-summary .trend-card.neg::before{background:var(--red)}
 .trend-summary .trend-card.neutral::before{background:var(--muted)}
 .trend-summary .change-label{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;letter-spacing:.3px}
-.trend-summary .change-label span:last-child{font-size:10px;letter-spacing:.5px;text-transform:uppercase}
 .trend-summary .change-value{font-family:var(--serif);font-size:28px;font-weight:600;line-height:1.2;margin-top:5px}
 .trend-summary .change-meta{display:flex;justify-content:space-between;gap:10px;margin-top:8px;color:var(--muted);font-size:12px}
-.trend-summary .change-meta b{font-weight:600}
 .profit-summary{margin:0 0 12px}
 .profit-summary .cards{grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:0}
 .profit-summary .card{padding:11px 12px}
@@ -142,26 +140,37 @@ table{width:100%;min-width:920px;border-collapse:collapse;margin:0;background:tr
 .balance :is(th,td):nth-child(2){width:9%}
 .balance :is(th,td):nth-child(3){width:11%}
 .balance :is(th,td):nth-child(4){width:8%}
-.balance :is(th,td):nth-child(5){width:14%}
+.balance :is(th,td):nth-child(5){width:17%;padding-right:32px}
 .balance :is(th,td):nth-child(6){width:15%}
 .balance :is(th,td):nth-child(7){width:7%}
-.balance :is(th,td):nth-child(8){width:13%}
+.balance :is(th,td):nth-child(8){width:11%}
 .balance :is(th,td):nth-child(9){width:9%}
-.balance tbody tr:not(.group-head) td:first-child{overflow:hidden;text-overflow:ellipsis}
+.balance td:nth-child(-n+3),.balance td:nth-child(n+4):nth-child(-n+8){white-space:normal;overflow-wrap:anywhere}
+.balance td:nth-child(5){position:relative}
+.balance td:nth-child(5)>.badge{position:absolute;right:9px;top:50%;transform:translateY(-50%);margin:0}
+.balance .money{min-width:0;max-width:100%;flex-wrap:wrap}
 .balance.editing{min-width:1080px}
-.balance.editing :is(th,td):nth-child(8){width:14%;min-width:10ch}
+.balance.editing :is(th,td):nth-child(8){min-width:10ch}
 .balance.editing :is(th,td):nth-child(9){width:104px;min-width:104px}
-.balance.editing .ops{flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:3px}
+.balance.editing .ops{justify-content:center;flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:3px}
 .icon-btn{width:28px;height:28px;padding:0;display:inline-grid;place-items:center;line-height:1;font-size:15px}
 #assetDialog :is(input,select):disabled{background:#e9e2d3;color:var(--muted);border-style:dashed;opacity:1;cursor:not-allowed}
 #assetDialog .fld:has(:disabled)::after{content:"只读";display:inline-block;margin-left:6px;color:var(--muted);font-size:10px}
 th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums lining-nums}
 th:first-child,td:first-child{text-align:left}
 thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.5px;text-transform:uppercase;border-bottom:1.5px solid var(--text)}
-.balance :is(th,td):nth-child(2),.balance :is(th,td):nth-child(3){text-align:center}
-.balance :is(th,td):nth-child(n+4):nth-child(-n+8),.balance :is(th,td):nth-child(9){text-align:right}
-.flow :is(th,td):nth-child(1),.flow :is(th,td):nth-child(2),.flow :is(th,td):nth-child(3),.flow :is(th,td):nth-child(4),.flow :is(th,td):nth-child(6){text-align:left}
-.flow :is(th,td):nth-child(5),.flow :is(th,td):nth-child(7){text-align:right}
+.balance :is(th,td):nth-child(-n+3),.flow :is(th,td):nth-child(-n+4),.flow :is(th,td):nth-child(6){text-align:left}
+.balance :is(th,td):nth-child(9),.flow :is(th,td):nth-child(7){text-align:center}
+.flow{table-layout:fixed;min-width:860px}
+.flow.editing{min-width:966px}
+.flow :is(th,td):nth-child(1){width:108px}
+.flow :is(th,td):nth-child(2){width:11%}
+.flow :is(th,td):nth-child(3),.flow :is(th,td):nth-child(4),.flow :is(th,td):nth-child(5){width:17%}
+.flow :is(th,td):nth-child(7){width:106px}
+.flow td:nth-child(n+2):nth-child(-n+6){white-space:normal;overflow-wrap:anywhere}
+.flow .money{min-width:0;max-width:100%;flex-wrap:wrap}
+.flow.editing .ops{display:table-cell}
+.flow .ops button+button{margin-left:4px}
 .balance:not(.editing) :is(th,td):nth-child(9),.flow:not(.editing) :is(th,td):nth-child(7){display:none}
 .balance-mobile{display:none}
 .balance-mobile .mobile-group{margin:10px 0 4px;font-family:var(--serif);font-weight:700}
@@ -172,6 +181,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .balance-mobile .mobile-ops{display:none;justify-content:flex-end;gap:5px;margin-top:8px}
 .balance-mobile.editing .mobile-ops{display:flex}
 .flow-route-mobile{display:none}
+.flow-detail{font-weight:400}
 .trend-details{margin-top:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .trend-details summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;
   border-radius:inherit;cursor:pointer;font-weight:600}
@@ -183,7 +193,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .trend-details-body{padding:0 14px 14px}
 .detail-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
 .profit-detail-table{margin:0}
-.profit-detail-table th,.profit-detail-table td{padding:5px 9px;text-align:right;white-space:nowrap}
+.profit-detail-table th,.profit-detail-table td{padding:5px 9px;white-space:nowrap}
 .profit-detail-table :is(th,td):first-child{text-align:left;white-space:normal;overflow-wrap:anywhere}
 .profit-detail-table tr>th:first-child{position:sticky;left:0;background:var(--panel);min-width:110px;max-width:200px}
 .profit-detail-table thead th,.profit-detail-table thead th:first-child,
@@ -202,7 +212,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .subtotal .subtotal-label{text-align:left}
 .subtotal .subtotal-amount,.subtotal .subtotal-pct{text-align:right}
 .money{display:inline-flex;align-items:baseline;justify-content:flex-end;gap:5px;min-width:12ch}
-.currency-code{color:var(--muted);font-size:10px;font-family:-apple-system,"Segoe UI",sans-serif;letter-spacing:.4px}
+.currency-code{color:var(--muted);font-size:10px;font-family:-apple-system,"Segoe UI",sans-serif;letter-spacing:.4px;min-width:3.6ch;text-align:left}
 .num{font-variant-numeric:tabular-nums}
 .pos{color:var(--green)} .neg{color:var(--red)}
 .pnl-zero{color:var(--muted)}
@@ -309,7 +319,6 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   .trend-summary .trend-card,.card{padding:12px}
   .trend-summary .change-value,.card .value{font-size:21px}
-  .trend-summary .change-label span:last-child{display:none}
   .chart-block{padding:13px 12px;margin-top:12px}
   .chart-svg{height:170px}
   .legend{gap:8px 12px}
@@ -322,20 +331,18 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .table-wrap{margin-left:-2px;margin-right:-2px;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
   .balance{min-width:770px}
   .balance.editing{min-width:860px}
-  .flow{min-width:620px;table-layout:fixed}
-  .balance :is(th,td):nth-child(3),.flow :is(th,td):nth-child(6){display:none}
+  .flow{min-width:760px}
+  .flow.editing{min-width:866px}
+  .balance :is(th,td):nth-child(3){display:none}
   .balance :is(th,td):nth-child(1){width:16%}
   .balance :is(th,td):nth-child(2){width:9%}
   .balance :is(th,td):nth-child(4){width:9%}
-  .balance :is(th,td):nth-child(5){width:15%}
+  .balance :is(th,td):nth-child(5){width:18%}
   .balance :is(th,td):nth-child(6){width:17%}
   .balance :is(th,td):nth-child(7){width:7%}
   .balance :is(th,td):nth-child(8){width:14%}
   .balance :is(th,td):nth-child(9){width:13%}
-  .flow :is(th,td):nth-child(1){width:12%}
-  .flow :is(th,td):nth-child(2){width:12%}
-  .flow :is(th,td):nth-child(3),.flow :is(th,td):nth-child(4){width:22%}
-  .flow :is(th,td):nth-child(5){width:17%}
+  .flow :is(th,td):nth-child(1){width:96px}
   th,td{padding:8px 9px}
   .fxbar{gap:8px;padding:10px}
   .fxbar>span{width:100%}
@@ -355,7 +362,8 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .table-wrap{margin-left:-4px;margin-right:-4px}
   .balance-table-wrap{display:none}
   .balance-mobile{display:block}
-  .flow{min-width:430px;font-size:11px}
+  .flow{min-width:480px;font-size:11px}
+  .flow.editing{min-width:586px}
   .balance :is(th,td):nth-child(2),.flow :is(th,td):nth-child(4){display:none}
   .balance :is(th,td):nth-child(1){width:19%}
   .balance :is(th,td):nth-child(4){width:10%}
@@ -364,11 +372,11 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .balance :is(th,td):nth-child(7){width:7%}
   .balance :is(th,td):nth-child(8){width:17%}
   .balance :is(th,td):nth-child(9){width:14%}
-  .flow :is(th,td):nth-child(1){width:15%}
-  .flow :is(th,td):nth-child(2){width:15%}
-  .flow :is(th,td):nth-child(3){width:30%;white-space:normal}
-  .flow :is(th,td):nth-child(5){width:21%}
-  .flow :is(th,td):nth-child(7){width:19%}
+  .flow :is(th,td):nth-child(1){width:80px}
+  .flow :is(th,td):nth-child(2){width:64px}
+  .flow :is(th,td):nth-child(3){width:135px}
+  .flow :is(th,td):nth-child(5){width:100px}
+  .flow .flow-detail{font-size:11px}
   .balance .money,.flow .money{min-width:0;gap:3px}
   .flow th:nth-child(3){font-size:0}
   .flow th:nth-child(3)::after{content:"资金方向";font-size:11px}
@@ -594,6 +602,10 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
     </div>
     <label class="fld inline" id="fd-liquidate" hidden><input id="fdLiquidate" type="checkbox" /> <span id="fdLiqLabel">清仓（全部卖出当前持仓）</span></label>
     <label class="fld" id="fd-amount"><span id="fdAmountLabel">金额</span> <input id="fdAmount" type="text" inputmode="decimal" placeholder="支持 1000+200*3" /></label>
+    <div class="grid2" id="fd-repay" style="display:none">
+      <label class="fld">还款本金 <input id="fdPrincipal" type="text" inputmode="decimal" placeholder="可留空，支持四则运算" /></label>
+      <label class="fld">还款利息 <input id="fdInterest" type="text" inputmode="decimal" placeholder="可留空，支持四则运算" /></label>
+    </div>
     <div class="grid2" id="fd-qp">
       <label class="fld">数量 <span class="mut">(填写正数；反向建仓需拆成两笔)</span><input id="fdQty" type="number" step="any" /></label>
       <label class="fld">价格 <input id="fdPrice" type="number" step="any" /></label>
@@ -734,7 +746,7 @@ function normalizeLedger(data){
     });
     (Array.isArray(month.flows)?month.flows:[]).forEach(flow=>{
       ["id","kind","date","fromAssetId","toAssetId","fromText","toText","note","subcat","currency","toCurrency","holdingCurrency"].forEach(field=>{ if(flow[field]!=null) flow[field]=normalizeText(flow[field]); });
-      ["amount","qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null) flow[field]=Number(flow[field]); });
+      ["amount","principalAmount","interestAmount","qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null) flow[field]=Number(flow[field]); });
     });
     if(Array.isArray(month.changeLog)) month.changeLog=month.changeLog.map(entry=>{
       if(!entry||typeof entry!=="object"||Array.isArray(entry)) return entry;
@@ -811,6 +823,13 @@ function validateLedger(data){
         if(!endpointMatches(type[side],row)) throw new Error(`${key} 的${type.name}流水${side==="from"?"来源":"去向"}资产类别无效`);
       });
       ["qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null&&!Number.isFinite(flow[field])) throw new Error(`${key} 存在无效流水数值 ${field}`); });
+      if(flow.kind==="repay"&&(hasOwn(flow,"principalAmount")||hasOwn(flow,"interestAmount"))){
+        const {principalAmount:principal,interestAmount:interest}=flow;
+        const total=principal+interest;
+        if(!Number.isFinite(principal)||principal<0||!Number.isFinite(interest)||interest<0||!Number.isFinite(total)||flow.amount<=0||
+          Math.abs(total-flow.amount)>Number.EPSILON*Math.max(total,flow.amount)*2)
+          throw new Error(`${key} 的还款本金或利息金额无效`);
+      }
       if(flow.kind==="income"){
         if(typeof flow.nonCashIncome!=="boolean") throw new Error(`${key} 的收入流水缺少现金流模式`);
         if(!["quantity","value"].includes(flow.incomeAssetMode)) throw new Error(`${key} 的收入流水缺少资产计量模式`);
@@ -851,7 +870,8 @@ function flowChangeSummary(flow,month,prefix){
   const from=flow?.fromAssetId?assets.get(flow.fromAssetId):(flow?.fromText||"");
   const to=flow?.toAssetId?assets.get(flow.toAssetId):(flow?.toText||"");
   const route=from&&to?`${from} → ${to}`:(to?`到 ${to}`:(from?`从 ${from}`:""));
-  return `${prefix}${type}流水：${fmtFull(flowAmount(flow))} ${flow?.currency||"CNY"}${route?`（${route}）`:""}`;
+  const split=flow.kind==="repay"?`（本金 ${fmtFull(repaymentPrincipal(flow))}，利息 ${fmtFull(repaymentInterest(flow))}）`:"";
+  return `${prefix}${type}流水：${fmtFull(flowAmount(flow))} ${flow?.currency||"CNY"}${split}${route?`（${route}）`:""}`;
 }
 function describeMonthChanges(before,after,fallback){
   if(!before||!after) return [];
@@ -1086,7 +1106,7 @@ function usedCurrencies(){
 }
 function monthTotals(mKey){
   const m = ledger.months[mKey];
-  return m?balanceTotals(m.balance,m.fxRates):{net:0,assets:0,liab:0};
+  return m?balanceTotals(m.balance,m.fxRates):{net:0,assets:0,liab:0,investments:0,cash:0};
 }
 function monthKeys(){ return Object.keys(ledger?.months||{}).sort(); }
 function previousMonthKey(mKey){
@@ -1107,7 +1127,11 @@ function cashFlowTotals(mKey){
     if(flow.kind==="sell" && value<0) detail.buy-=value;
     else if(flow.kind==="buy" && value<0) detail.sell-=value;
     else if(flow.kind==="income" && flow.nonCashIncome) detail.nonCashIncome+=value;
-    else detail[flow.kind]+=value;
+    else if(flow.kind==="repay"){
+      const rate=fxRate(flow.currency||"CNY",mKey);
+      detail.repay+=repaymentPrincipal(flow)*rate;
+      detail.expense+=repaymentInterest(flow)*rate;
+    }else detail[flow.kind]+=value;
   }
   const inflow=detail.income+detail.assetIncome+detail.sell;
   const outflow=detail.expense+detail.buy+detail.repay;
@@ -1425,6 +1449,9 @@ async function backupCurrentLedger(filename){
 // ==================== transactions module ====================
 // ---------- 流水 → 资产负债 联动引擎 ----------
 function flowAmount(f){ return Number(f.amount||0); }  // 保存时已算好(股票=数量×价格; 其它=直填)
+// 还款 amount 为总付款，分别保留录入的本金和利息，旧流水全部视为本金。
+function repaymentInterest(f){ return f.interestAmount??0; }
+function repaymentPrincipal(f){ return f.principalAmount??flowAmount(f); }
 function holdingFlowAmount(f){ return Number(f.holdingAmount!=null?f.holdingAmount:f.amount||0); }
 function incomeUsesQuantity(f,target){
   return target?.cls==="stock"&&f.incomeAssetMode==="quantity";
@@ -1450,7 +1477,7 @@ function applyFlowToBalance(balance,f,sign){
     case "transfer": addVal(f.fromAssetId,-amt*sign); addVal(f.toAssetId,+toAmt*sign); break;
     case "buy": addVal(f.fromAssetId,-amt*sign); addHolding(f.toAssetId,q,holdAmt,+sign); addCost(f.toAssetId,(Number(f.costAddedCNY||0)-Number(f.costReductionCNY||0))*sign); break;
     case "sell": addVal(f.toAssetId,+amt*sign); addHolding(f.fromAssetId,q,holdAmt,-sign); addCost(f.fromAssetId,(Number(f.costAddedCNY||0)-Number(f.costReductionCNY||0))*sign); break;
-    case "repay": addVal(f.fromAssetId,-amt*sign); addVal(f.toAssetId,-amt*sign); break;
+    case "repay": addVal(f.fromAssetId,-amt*sign); addVal(f.toAssetId,-repaymentPrincipal(f)*sign); break;
     case "valuation": addVal(f.toAssetId,+amt*sign); break;
   }
 }
@@ -1574,7 +1601,7 @@ function reconcile(mKey){
                      const hold=f.toAssetId; if(hold){ if(isFixed(hold)) dVal[hold]=(dVal[hold]||0)+h; else dQty[hold]=(dQty[hold]||0)+q; } break; }
       case "sell": { const c=f.toAssetId; if(c)dVal[c]=(dVal[c]||0)+a;
                      const hold=f.fromAssetId; if(hold){ if(isFixed(hold)) dVal[hold]=(dVal[hold]||0)-h; else dQty[hold]=(dQty[hold]||0)-q; } break; }
-      case "repay":{ const c=f.fromAssetId,l=f.toAssetId; if(c)dVal[c]=(dVal[c]||0)-a; if(l)dVal[l]=(dVal[l]||0)-a; break; }
+      case "repay":{ const c=f.fromAssetId,l=f.toAssetId; if(c)dVal[c]=(dVal[c]||0)-a; if(l)dVal[l]=(dVal[l]||0)-repaymentPrincipal(f); break; }
       case "valuation":{ const id=f.toAssetId; if(id) dVal[id]=(dVal[id]||0)+a; break; }
     }
   });
@@ -1630,6 +1657,8 @@ function openFlowDialog(id){
   $("fdKind").value=f.kind||"expense";
   $("fdDate").value=f.date||(activeMonth+"-01");
   $("fdAmount").value=f.kind==="assetIncome"&&f.holdingAmount!=null?f.holdingAmount:(f.amount!=null?f.amount:"");
+  $("fdPrincipal").value=f.kind==="repay"?repaymentPrincipal(f):"";
+  $("fdInterest").value=f.kind==="repay"?(f.interestAmount??""):"";
   $("fdQty").value=f.qty!=null?f.qty:"";
   $("fdPrice").value=f.price!=null?f.price:"";
   $("fdNote").value=f.note||"";
@@ -1725,16 +1754,16 @@ function flowUsesQtyPrice(){
   return $("fdKind").value==="income"&&!holdingIsFixed();
 }
 function refreshQtyPriceMode(){
-  const ft=FLOW_TYPES[$("fdKind").value];
   const kind=$("fdKind").value;
   // 清仓仅适用于卖出，还清仅适用于还款。
   const canLiq = kind==="sell"||kind==="repay";
   $("fd-liquidate").hidden = !canLiq;
-  $("fdLiqLabel").textContent = kind==="repay" ? "还清（结清对方全部余额）" : "清仓（全部卖出当前持仓）";
+  $("fdLiqLabel").textContent = kind==="repay" ? "还清（结清全部本金）" : "清仓（全部卖出当前持仓）";
   if(!canLiq && $("fdLiquidate")) $("fdLiquidate").checked=false;
   const usesQtyPrice=flowUsesQtyPrice();
   $("fd-qp").style.display=usesQtyPrice?"":"none";
-  $("fd-amount").style.display=usesQtyPrice?"none":"";
+  $("fd-amount").style.display=usesQtyPrice||kind==="repay"?"none":"";
+  $("fd-repay").style.display=kind==="repay"?"":"none";
   applyLiquidate();
 }
 // 清仓/还清: 用当前全部持仓/负债余额填满并锁定输入
@@ -1742,11 +1771,18 @@ function applyLiquidate(){
   const kind=$("fdKind").value;
   const on = (kind==="sell"||kind==="repay") && $("fdLiquidate") && $("fdLiquidate").checked;
   const setDis=(id,dis)=>{ const el=$(id); if(el) el.disabled=dis; };
-  if(!on){ setDis("fdQty",false); setDis("fdAmount",false); return; }
+  setDis("fdQty",false); setDis("fdAmount",false); setDis("fdPrincipal",false);
+  if(!on) return;
   if(kind==="repay"){
-    // 还清: 流入方是负债, 填其当前余额(负债 value 记为正)
+    // 编辑还款将在保存时先回滚旧本金，计算还清金额时也要加回。
     const to=$("fdTo"); const r=to&&to.value!=="__new__"?assetById(to.value):null;
-    if(r){ $("fdAmount").value=Number(r.value||0); setDis("fdAmount",true); }
+    if(r){
+      const editId=$("flowDialog").dataset.edit;
+      const old=editId?findFlow(editId).f:null;
+      const restored=old?.kind==="repay"&&old.toAssetId===r.id?repaymentPrincipal(old):0;
+      $("fdPrincipal").value=Number(r.value||0)+restored;
+      setDis("fdPrincipal",true);
+    }
     return;
   }
   // 买入/卖出的清仓针对持有端
@@ -1811,7 +1847,16 @@ function buildFlowDraft(){
   if(kind==="repay"&&(from.asset?.currency||"CNY")!==(to.asset?.currency||"CNY")) throw new Error("跨币种还款请先转账换汇，再从同币种现金账户还款");
   const rec={kind,date,note:textValue($("fdNote").value,240)};
   if(ft.subcat) rec.subcat=textValue($("fdSubcat").value,80);
-  if(usesQtyPrice){
+  if(kind==="repay"){
+    const readOptional=(id,label)=>$(id).value.trim()?parseArithmetic($(id).value,label):0;
+    const principal=readOptional("fdPrincipal","本金");
+    const interest=readOptional("fdInterest","利息");
+    rec.amount=principal+interest;
+    if(principal<0||interest<0||!Number.isFinite(rec.amount)||rec.amount<=0)
+      throw new Error("本金和利息不能为负数，至少填写一项大于 0 的金额");
+    rec.principalAmount=principal;
+    rec.interestAmount=interest;
+  }else if(usesQtyPrice){
     rec.qty=Number($("fdQty").value); rec.price=Number($("fdPrice").value); rec.amount=rec.qty*rec.price;
     if(!Number.isFinite(rec.qty)||!Number.isFinite(rec.price)||rec.qty<=0||rec.price<=0) throw new Error("数量和价格必须大于 0");
   }else{
@@ -1888,7 +1933,8 @@ function validateFlowCapacity(month,rec){
   }else if(rec.kind==="repay"){
     const liability=assetByFlow(month,rec,"to");
     if(!liability) throw new Error("还款负债不存在");
-    if(flowAmount(rec)>Number(liability.value||0)+EPS) throw new Error(`还款金额超过当前负债余额（可还 ${fmtFull(liability.value)}）`);
+    const principal=repaymentPrincipal(rec);
+    if(principal>0&&principal>Number(liability.value||0)+EPS) throw new Error(`还款本金超过当前负债余额（可还 ${fmtFull(liability.value)}）`);
   }
 }
 function removeUnreferencedOpenedAssets(month){
@@ -2162,14 +2208,20 @@ function contributionLabel(name){
   return name.startsWith("资产·")?name.slice(3):name;
 }
 function balanceTotals(balance,fxRates){
-  let net=0, assets=0, liab=0;
+  let net=0, assets=0, liab=0, investments=0, cash=0;
   (balance||[]).forEach(row=>{
     const sign=ASSET_CLASSES[row.cls]?.sign||1;
     const rate=Number(fxRates?.[row.currency||"CNY"]||1);
     const value=rowNative(row)*rate*sign;
-    net+=value; if(value<0) liab+=value; else assets+=value;
+    net+=value;
+    if(row.cls==="cash") cash+=value;
+    if(value<0) liab+=value;
+    else {
+      assets+=value;
+      if(row.cls==="stock"||row.cls==="fund") investments+=value;
+    }
   });
-  return {net,assets,liab};
+  return {net,assets,liab,investments,cash};
 }
 // 期初是账本的显式数据，不再从期末反向猜测。快照只保存会变化的数值字段，
 // 展示和汇总所需的分组、币种等元数据从当月资产行合并。
@@ -2360,9 +2412,14 @@ function assetProfitAttribution(mKey,prevKey,positions=new Map()){
       // 转入端以实际转出款为人民币成本，成交汇率与月末汇率的差额属于现金汇兑。
       offset(to,flow.toAmount??amount,value);
     }else if(flow.kind==="repay"){
+      const principal=repaymentPrincipal(flow);
+      const rate=fxRate(flow.currency||"CNY",mKey);
+      const principalCNY=principal*rate;
       offset(from,-amount,-value);
-      offset(to,-amount,value);
-      to.repay=(to.repay||0)+value;
+      offset(to,-principal,principalCNY);
+      to.repay=(to.repay||0)+principalCNY;
+      const interest=repaymentInterest(flow);
+      if(interest) contribute("支出",-interest*rate);
     }else if(flow.kind==="valuation"){
       if(to.row.cls==="fund" || to.row.cls==="fixed") to.events.push({flow,units:amount});
       if(to.row.cls==="fund") to.valuations=(to.valuations||0)+amount;
@@ -2441,7 +2498,8 @@ function renderTrend(){
     return;
   }
   const months=periodAttributions(keys);
-  renderTrendSummary(keys);
+  const base=periodOpeningTotals(keys[0]), last=monthTotals(keys.at(-1));
+  renderTrendSummary(base,last);
   $("trendCharts").innerHTML=profitChart(keys,months);
   // 首次展开时复用图表的计算结果，切换日期或账本后才需要重绘。
   function updateDetails(){
@@ -2487,33 +2545,21 @@ document.addEventListener("mouseout", e=>{
   if(tip) tip.style.display="none"; if(line) line.style.display="none";
 });
 
-function renderTrendSummary(keys){
-  // 窗口从账本首月开始时，直接使用显式期初快照。
-  const base=periodOpeningTotals(keys[0]), last=monthTotals(keys[keys.length-1]);
-  // 窗口内现金流合计
-  let inflow=0, outflow=0;
-  keys.forEach(k=>{ const totals=cashFlowTotals(k); inflow+=totals.inflow; outflow+=totals.outflow; });
-  const net=inflow-outflow;
+function renderTrendSummary(base,last){
   const signed=(n)=>`${n>0?"+":""}${amount(n)}`;
   const changeCard=(label,cur,b)=>{
     const d=cur-b, tone=d>0?"pos":d<0?"neg":"neutral";
     return `<div class="card trend-card ${tone}">
-      <div class="change-label"><span>${label}</span><span>窗口变化</span></div>
+      <div class="change-label"><span>${label}</span></div>
       <div class="change-value num ${tone==="neutral"?"":tone}">${signed(d)}</div>
       <div class="change-meta"><span>期初 ${amount(b)}</span><span>期末 ${amount(cur)}</span></div>
     </div>`;
   };
-  const cashTone=net>0?"pos":net<0?"neg":"neutral";
-  const cashCard=`<div class="card trend-card ${cashTone}">
-    <div class="change-label"><span>净现金流</span><span>窗口累计</span></div>
-    <div class="change-value num ${cashTone==="neutral"?"":cashTone}">${signed(net)}</div>
-    <div class="change-meta"><span>流入 ${amount(inflow)}</span><span>流出 ${amount(outflow)}</span></div>
-  </div>`;
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
     ${changeCard("净资产", last.net, base.net)}
     ${changeCard("总资产", last.assets, base.assets)}
-    ${changeCard("总负债", last.liab, base.liab)}
-    ${cashCard}
+    ${changeCard("投资资产", last.investments, base.investments)}
+    ${changeCard("可用现金流", last.cash, base.cash)}
   </div>`;
 }
 
@@ -2564,10 +2610,13 @@ function periodProfitDetails(keys,months=periodAttributions(keys)){
   for(const {m:key,entries} of months){
     const first=key===keys[0], last=key===keys.at(-1);
     for(const flow of ledger.months[key].flows){
-      const categories=cashCategories[flow.kind];
+      const categories=cashCategories[flow.kind==="repay"?"expense":flow.kind];
       if(!categories) continue;
-      const name=flow.subcat||"未分类";
-      categories.set(name,(categories.get(name)||0)+flowCNY(flow,key));
+      const isRepay=flow.kind==="repay";
+      const value=isRepay?repaymentInterest(flow)*fxRate(flow.currency||"CNY",key):flowCNY(flow,key);
+      if(isRepay&&!value) continue;
+      const name=isRepay?"利息":flow.subcat||"未分类";
+      categories.set(name,(categories.get(name)||0)+value);
     }
     for(const entry of entries){
       const {row}=entry;
@@ -2681,7 +2730,7 @@ function renderTrendDetails(keys,months){
   const loanTable=loans.size?`<div class="detail-table-wrap detail-loans"><table class="profit-detail-table detail-cash-table" aria-label="负债与还款">
     <thead><tr><th scope="col">负债与还款</th><th scope="col">期初欠款</th><th scope="col">期末欠款</th><th scope="col">区间已还本金</th></tr></thead>
     <tbody>${loanRows}</tbody><tfoot><tr><th scope="row">合计</th>${loanCells(loanTotals)}</tr></tfoot></table></div>
-    <p class="hint">本金还款单列。利息可通过支出流水归类。</p>`:"";
+    <p class="hint">已还本金减少欠款，利息计入下方支出分类。</p>`:"";
   const categoryTable=(kind,label)=>{
     const categories=[...cashCategories[kind]].sort(([a],[b])=>a.localeCompare(b,"zh-CN"));
     const sign=kind==="expense"?-1:1;
@@ -2942,14 +2991,13 @@ async function addMonth(){
 }
 
 // ---------- 渲染: 月面板 (资产负债表) ----------
-function syncBalanceColumnSpan(table){
+function syncTableColumnSpan(table){
   const visibleColumns=[...table.tHead.rows[0].cells].filter(cell=>getComputedStyle(cell).display!=="none").length;
   table.querySelectorAll("tbody td[colspan]").forEach(cell=>{ cell.colSpan=visibleColumns; });
 }
 window.addEventListener("resize",()=>{
   revealActiveMonth();
-  const table=$("monthPanel").querySelector("table.balance");
-  if(table) syncBalanceColumnSpan(table);
+  $("monthPanel").querySelectorAll("table.balance,table.flow").forEach(syncTableColumnSpan);
 });
 
 function renderMonthPanel(){
@@ -3015,7 +3063,7 @@ function renderMonthPanel(){
         const cls=ASSET_CLASSES[r.cls]; const cny=rowCNY(r);
         const pct = cny<0 ? (t.liab?Math.abs(cny/t.liab*100):0) : (t.assets?cny/t.assets*100:0);
         const pnl=assetPnl.rowPnl[r.id]||0;
-        const manual=field=>manualFields.has(`${r.id}:${field}`)?` <span class="badge manual" title="该字段存在未由流水解释的手动调整">手调</span>`:"";
+        const manual=field=>manualFields.has(`${r.id}:${field}`)?`<span class="badge manual" title="该字段存在未由流水解释的手动调整">手调</span> `:"";
         const manualPriceBadge=r.manualPriceAt===activeMonth
           ? ` <span class="badge manual-ok" title="本月已人工校正">✓</span>`
           : ` <button type="button" class="badge manual price-status-btn" data-price-edit="${idx}" title="需要人工维护；点击修改价格" aria-label="修改价格">✎</button>`;
@@ -3034,9 +3082,9 @@ function renderMonthPanel(){
           <td>${escapeHTML(r.name||"-")}${r.symbol?` <span class="mut">${escapeHTML(r.market||"")}${r.market?":":""}${escapeHTML(r.symbol)}</span>`:""} ${positionBadge(r)}</td>
           <td>${escapeHTML(cls?cls.name:r.cls)}</td>
           <td>${escapeHTML(cls&&cls.hasAccount?(r.account||"-"):"-")}</td>
-          <td class="num">${cls&&cls.hasQty?fmtQuantity(r.qty)+manual("qty"):"-"}</td>
+          <td class="num">${cls&&cls.hasQty?manual("qty")+fmtQuantity(r.qty):"-"}</td>
           <td class="num">${priceCell}</td>
-          <td class="num ${cny<0?"neg":""}">${fmtMoney(cny)}${manual("value")}</td>
+          <td class="num ${cny<0?"neg":""}">${manual("value")}${fmtMoney(cny)}</td>
           <td class="num mut">${pct.toFixed(1)}%</td>
           <td class="num">${pnlCell(pnl,r.id)}</td>
           <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格" aria-label="编辑资产">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
@@ -3111,8 +3159,8 @@ function renderMonthPanel(){
     table.classList.toggle("editing",editing);
     if(selector===".balance"){
       el.querySelector(".balance-mobile")?.classList.toggle("editing",editing);
-      syncBalanceColumnSpan(table);
     }
+    syncTableColumnSpan(table);
     button.textContent=editing?"完成":"编辑";
   };
   setTableEditing(".balance",$("btnBalanceEdit"),balanceEditMode);
@@ -3222,7 +3270,7 @@ function renderFlowSummary({inflow,outflow,net,detail}){
         <span class="cf-sub mut">现金收入 ${fmt(detail.income)} · 资产收益 ${fmt(detail.assetIncome)} · 卖出 ${fmt(detail.sell)}${detail.nonCashIncome?` · 非现金收入 ${fmt(detail.nonCashIncome)}（不计现金流）`:""}</span></div>
       <div class="cf-arrow">→</div>
       <div class="cf-item out"><span class="cf-lbl">现金流出</span><span class="cf-val num">-${amount(outflow)}</span>
-        <span class="cf-sub mut">支出 ${fmt(detail.expense)} · 买入 ${fmt(detail.buy)} · 还款 ${fmt(detail.repay)}</span></div>
+        <span class="cf-sub mut">支出 ${fmt(detail.expense)} · 买入 ${fmt(detail.buy)} · 还款本金 ${fmt(detail.repay)}</span></div>
       <div class="cf-arrow">=</div>
       <div class="cf-item net"><span class="cf-lbl">净现金流</span>
         <span class="cf-val num ${net<0?"neg":"pos"}">${net>=0?"+":""}${amount(net)}</span>
@@ -3241,10 +3289,20 @@ function renderFlowRows(){
     const ft=FLOW_TYPES[f.kind];
     const fromTxt = escapeHTML(f.fromAssetId ? assetLabel(f.fromAssetId) : (f.fromText||"-"));
     const toTxt   = escapeHTML(f.toAssetId ? assetLabel(f.toAssetId) : (f.toText||"-"));
-    let amt = moneyCell(f.amount,f.currency||"CNY");
-    if(f.kind==="assetIncome" && f.holdingAmount!=null && f.holdingCurrency && f.holdingCurrency!==f.currency)
-      amt = moneyCell(f.holdingAmount,f.holdingCurrency) + ' <span class="mut">→</span> ' + amt;
-    if(f.qty!=null&&f.price!=null) amt += ` <span class="mut">(${fmtQuantity(f.qty)} × ${fmtPrice(f.price)})</span>`;
+    const currency=f.currency||"CNY";
+    const amt=moneyCell(f.amount,currency);
+    const details=[];
+    if(f.qty!=null&&f.price!=null)
+      details.push(`${fmtQuantity(f.qty)} × ${fmtPrice(f.price)} ${escapeHTML(f.holdingCurrency||currency)}`);
+    if(f.holdingAmount!=null&&f.holdingCurrency&&f.holdingCurrency!==currency)
+      details.push(`原币 ${fmtFull(f.holdingAmount)} ${escapeHTML(f.holdingCurrency)}`);
+    if(f.kind==="transfer"&&f.toAmount!=null&&f.toCurrency&&f.toCurrency!==currency)
+      details.push(`到账 ${fmtFull(f.toAmount)} ${escapeHTML(f.toCurrency)}`);
+    if(f.kind==="repay"){
+      details.push(`本金 ${fmtFull(repaymentPrincipal(f))} · 利息 ${fmtFull(repaymentInterest(f))}`);
+    }
+    const manualNote=escapeHTML(f.note||"");
+    const note=details.length?`<span class="mut flow-detail">${details.join(" · ")}</span>${manualNote?`<br>${manualNote}`:""}`:manualNote;
     const typeCell = escapeHTML(ft?ft.name:f.kind) + (f.subcat?` <span class="mut">/${escapeHTML(f.subcat)}</span>`:"");
     const direction=f.kind==="valuation"?(Number(f.amount||0)>=0?"flow-in":"flow-out"):(f.kind==="income"||f.kind==="assetIncome"||f.kind==="sell")?"flow-in":((f.kind==="expense"||f.kind==="buy"||f.kind==="repay")?"flow-out":"");
     return `<tr>
@@ -3253,7 +3311,7 @@ function renderFlowRows(){
       <td>${fromTxt}<span class="flow-route-mobile">→ ${toTxt}</span></td>
       <td>${toTxt}</td>
       <td class="num ${direction}">${amt}</td>
-      <td>${escapeHTML(f.note||"")}</td>
+      <td>${note}</td>
       <td class="ops">${f.kind==="valuation"?"":`<button class="mini" data-fedit="${escapeAttr(f.id)}">编辑</button>`}<button class="mini danger" data-fdel="${escapeAttr(f.id)}">删</button></td>
     </tr>`;
   }).join("");

@@ -87,7 +87,7 @@ function normalizeLedger(data){
     });
     (Array.isArray(month.flows)?month.flows:[]).forEach(flow=>{
       ["id","kind","date","fromAssetId","toAssetId","fromText","toText","note","subcat","currency","toCurrency","holdingCurrency"].forEach(field=>{ if(flow[field]!=null) flow[field]=normalizeText(flow[field]); });
-      ["amount","qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null) flow[field]=Number(flow[field]); });
+      ["amount","principalAmount","interestAmount","qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null) flow[field]=Number(flow[field]); });
     });
     if(Array.isArray(month.changeLog)) month.changeLog=month.changeLog.map(entry=>{
       if(!entry||typeof entry!=="object"||Array.isArray(entry)) return entry;
@@ -164,6 +164,13 @@ function validateLedger(data){
         if(!endpointMatches(type[side],row)) throw new Error(`${key} 的${type.name}流水${side==="from"?"来源":"去向"}资产类别无效`);
       });
       ["qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null&&!Number.isFinite(flow[field])) throw new Error(`${key} 存在无效流水数值 ${field}`); });
+      if(flow.kind==="repay"&&(hasOwn(flow,"principalAmount")||hasOwn(flow,"interestAmount"))){
+        const {principalAmount:principal,interestAmount:interest}=flow;
+        const total=principal+interest;
+        if(!Number.isFinite(principal)||principal<0||!Number.isFinite(interest)||interest<0||!Number.isFinite(total)||flow.amount<=0||
+          Math.abs(total-flow.amount)>Number.EPSILON*Math.max(total,flow.amount)*2)
+          throw new Error(`${key} 的还款本金或利息金额无效`);
+      }
       if(flow.kind==="income"){
         if(typeof flow.nonCashIncome!=="boolean") throw new Error(`${key} 的收入流水缺少现金流模式`);
         if(!["quantity","value"].includes(flow.incomeAssetMode)) throw new Error(`${key} 的收入流水缺少资产计量模式`);
@@ -204,7 +211,8 @@ function flowChangeSummary(flow,month,prefix){
   const from=flow?.fromAssetId?assets.get(flow.fromAssetId):(flow?.fromText||"");
   const to=flow?.toAssetId?assets.get(flow.toAssetId):(flow?.toText||"");
   const route=from&&to?`${from} → ${to}`:(to?`到 ${to}`:(from?`从 ${from}`:""));
-  return `${prefix}${type}流水：${fmtFull(flowAmount(flow))} ${flow?.currency||"CNY"}${route?`（${route}）`:""}`;
+  const split=flow.kind==="repay"?`（本金 ${fmtFull(repaymentPrincipal(flow))}，利息 ${fmtFull(repaymentInterest(flow))}）`:"";
+  return `${prefix}${type}流水：${fmtFull(flowAmount(flow))} ${flow?.currency||"CNY"}${split}${route?`（${route}）`:""}`;
 }
 function describeMonthChanges(before,after,fallback){
   if(!before||!after) return [];
@@ -439,7 +447,7 @@ function usedCurrencies(){
 }
 function monthTotals(mKey){
   const m = ledger.months[mKey];
-  return m?balanceTotals(m.balance,m.fxRates):{net:0,assets:0,liab:0};
+  return m?balanceTotals(m.balance,m.fxRates):{net:0,assets:0,liab:0,investments:0,cash:0};
 }
 function monthKeys(){ return Object.keys(ledger?.months||{}).sort(); }
 function previousMonthKey(mKey){
@@ -460,7 +468,11 @@ function cashFlowTotals(mKey){
     if(flow.kind==="sell" && value<0) detail.buy-=value;
     else if(flow.kind==="buy" && value<0) detail.sell-=value;
     else if(flow.kind==="income" && flow.nonCashIncome) detail.nonCashIncome+=value;
-    else detail[flow.kind]+=value;
+    else if(flow.kind==="repay"){
+      const rate=fxRate(flow.currency||"CNY",mKey);
+      detail.repay+=repaymentPrincipal(flow)*rate;
+      detail.expense+=repaymentInterest(flow)*rate;
+    }else detail[flow.kind]+=value;
   }
   const inflow=detail.income+detail.assetIncome+detail.sell;
   const outflow=detail.expense+detail.buy+detail.repay;
