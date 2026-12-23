@@ -150,8 +150,7 @@ function attributeHolding(entry,positions){
   if(fund && Math.abs(unrecorded)>1e-8) adjustFundValue(entry.fundPrice,position,unrecorded);
 }
 
-function assetProfitAttribution(mKey,prevKey,positions=new Map()){
-  const m=ledger.months[mKey];
+function assetProfitAttribution(mKey,prevKey,positions=new Map(),m=ledger.months[mKey]){
   if(!m) return {m:mKey,rowPnl:{},entries:[],deltas:{},netDelta:0,isBaseline:true};
   const previous=ledger.months[prevKey]||openingBaseline(mKey);
   const entries=new Map(), rowPnl={}, deltas={};

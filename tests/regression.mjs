@@ -479,7 +479,7 @@ checkTrends(()=>{
 function checkWorkflow(test){
   const elements=new Map();
   const getElement=id=>{
-    if(!elements.has(id)) elements.set(id,{id,dataset:{},style:{},value:"",checked:false,hidden:false,listeners:{},
+    if(!elements.has(id)) elements.set(id,{id,dataset:{},style:{},value:"",checked:false,hidden:false,listeners:{},options:[],
       addEventListener(name,fn){this.listeners[name]=fn;},querySelector(){return getElement("child");},querySelectorAll(){return[];}});
     return elements.get(id);
   };
@@ -622,8 +622,15 @@ await checkWorkflow(async()=>{
   $("adGroup").value="更新分组";
   await $("btnAssetOk").listeners.click();
   assert.equal(ledger.months[feb].flows.length,1);
-  openAssetDialog(0); $("adConfirmValue").checked=true;
-  await $("btnAssetOk").listeners.click();
+  assert.equal($("f-value").style.display,"none");
+  assert.doesNotMatch(source("src/js/ui.js"),/openPriceEditor|priceOnly|adConfirmValue/);
+  inventoryEditor={account:ledger,key:feb,drafts:new Map([["c","105"]]),confirmed:new Set(["c"])};
+  assert.ok(await saveInventory());
+  const records=inventoryRecords(ledger.months[feb]);
+  assert.equal(records[0].relative,true);
+  assert.equal(records[0].before,null);
+  assert.match(renderInventoryHistory(records),/旧相对调整.*未记录/s);
+  assert.equal(records[1].before,105);
   assert.equal(ledger.months[feb].flows.at(-1).targetValue,105);
   assert.equal(ledger.months[feb].flows.at(-1).amount,0);
   assert.equal(renderFxBar(),"");
@@ -735,6 +742,14 @@ await checkWorkflow(async()=>{
   const root=addRoot(jan,[cash(100),row("f","fund",{value:100,costBasisCNY:80})]);
   // An older ledger may contain an implicit relative fund adjustment.
   root.balance[1].value=110;
+  await transact("首次确认",()=>recordInventory(by(jan,"f"),110));
+  assert.equal(root.flows[0].amount,0);
+  await transact("再次盘点",()=>recordInventory(by(jan,"f"),112));
+  assert.equal(root.flows[1].amount,2);
+  await transact("撤销首次",()=>reviseInventory(inventoryRecords(root)[0],null));
+  assert.equal(root.flows[0].amount,2);
+  await transact("撤销末次",()=>reviseInventory(inventoryRecords(root)[0],null));
+  assert.equal(by(jan,"f").value,110);
   await createMonth(feb);
   await transact("historical expense",()=>root.flows.push(expense("expense",jan+"-04",5)));
   assert.equal(by(jan,"f").value,110);
@@ -756,6 +771,286 @@ await checkWorkflow(async()=>{
   assert.equal(by(feb,"s"),undefined);
   assert.equal(by(mar,"s"),undefined);
   assert.equal(by(mar,"c").value,95);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("流水日期");
+  const today=localMonthKey();
+  addRoot(today,[cash(100)]);
+  openFlowDialog(null);
+  assert.equal($("fdDate").value,ymd(new Date()));
+  assert.equal(manualValuationDate("2025-02"),"2025-02-28");
+  const key="2024-02",month=addRoot(key,[cash(100),row("other","cash",{value:100})]);
+  month.flows.push(expense("before",key+"-15",10),inventory("v",key+"-15",90));
+  openFlowDialog(null);
+  assert.equal($("fdDate").value,"2024-02-29");
+  $("fdDate").value=key+"-14"; $("fdFrom").value="c"; refreshInventoryHint();
+  assert.equal($("fdInventoryHint").hidden,false);
+  $("fdFrom").value="other"; refreshInventoryHint();
+  assert.equal($("fdInventoryHint").hidden,true);
+  $("fdFrom").value="c"; $("fdDate").value=key+"-15"; refreshInventoryHint();
+  assert.equal($("fdInventoryHint").hidden,true);
+  openFlowDialog("before");
+  assert.equal($("fdDate").value,key+"-15");
+  assert.equal($("fdInventoryHint").hidden,false);
+  $("fdDate").value="";
+  assert.throws(()=>buildFlowDraft(),/日期/);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("交易建仓");
+  const key="2025-01",month=addRoot(key,[cash(1000)]);
+  for(const side of ["Buy","Sell"]){
+    openAssetDialog(null); $("adName").value=side;
+    $("adQty").value="2"; $("adPrice").value="100";
+    $("ad"+side).listeners.click();
+    assert.equal($("niName").value,side);
+    const buy=side==="Buy";
+    assert.equal($(buy?"fdTo":"fdFrom").value,"__new__");
+    $(buy?"fdFrom":"fdTo").value="c";
+    assert.equal($("fd-liquidate").hidden,true);
+    const count=writes;
+    await $("btnFlowOk").listeners.click();
+    assert.equal(writes,count+1);
+    assert.equal(month.balance.at(-1).qty,buy?2:-2);
+    assert.equal(month.balance.at(-1).costBasisCNY,200);
+    assert.equal(by(key,"c").value,buy?800:1000);
+    assert.equal(month.opening.length,1);
+    assert.equal(monthTotals(key).net,1000);
+    assert.equal(assetProfitAttribution(key,null).rowPnl[month.balance.at(-1).id],0);
+  }
+  openAssetDialog(null); $("adBuy").listeners.click(); $("btnFlowCancel").listeners.click();
+  assert.equal(month.balance.length,3);
+  assert.equal(month.flows.length,2);
+  openAssetDialog(null); $("adCls").value="liability"; $("adName").value="贷款"; $("adValue").value="40";
+  await $("btnAssetOk").listeners.click();
+  assert.equal(month.opening.at(-1).value,40);
+  assert.equal(month.flows.length,2);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("换汇");
+  const key="2025-01",month=addRoot(key,[cash(20000),row("usd","cash",{currency:"USD",value:0}),
+    row("f","fund",{currency:"USD",value:0,costBasisCNY:0})]);
+  month.fxRates.USD=7;
+  openFlowDialog(null); $("fdKind").value="transfer";
+  $("fdFrom").value="c"; $("fdTo").value="usd"; buildFlowFields(null);
+  assert.match($("fdFxLabel").textContent,/1 CNY = \? USD/);
+  $("fdAmount").value="7000*2"; $("fdReceived").value="1900+50";
+  $("fdReceived").listeners.input();
+  assert.equal(Number($("fdFxRate").value),1950/14000);
+  await $("btnFlowOk").listeners.click();
+  assert.equal(by(key,"c").value,6000);
+  assert.equal(by(key,"usd").value,1950);
+  month.flows[0].fxRate=0.139286;
+  openFlowDialog(month.flows[0].id);
+  assert.equal(Number($("fdReceived").value),1950);
+  await $("btnFlowOk").listeners.click();
+  assert.equal(month.flows.length,1);
+  assert.equal(by(key,"usd").value,1950);
+  openFlowDialog(month.flows[0].id);
+  $("fdFxRate").value="0.14"; $("fdFxRate").listeners.input();
+  assert.equal(Number($("fdReceived").value),1960);
+  assert.equal(buildFlowDraft().rec.toAmount,1960);
+  $("fdAmount").value="100"; $("fdAmount").listeners.input();
+  assert.equal(Number($("fdReceived").value),14);
+  $("fdReceived").value="0"; $("fdReceived").listeners.input();
+  assert.throws(()=>buildFlowDraft(),/到账金额/);
+  $("fdFxRate").value="-1"; $("fdFxRate").listeners.input();
+  assert.throws(()=>buildFlowDraft(),/汇率/);
+  $("fdKind").value="buy"; $("fdTo").value="f"; buildFlowFields(null);
+  assert.equal($("fd-received").hidden,true);
+  $("fdAmount").value="50"; $("fdFxRate").value="7";
+  await $("btnFlowOk").listeners.click();
+  openFlowDialog(month.flows.at(-1).id);
+  assert.equal(Number($("fdAmount").value),50);
+  assert.equal(buildFlowDraft().rec.amount,350);
+  assert.equal(by(key,"f").value,50);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("行内盘点");
+  const jan="2025-01", feb="2025-02";
+  const month=addRoot(jan,[cash(100),row("s","stock",{qty:10,price:20,costBasisCNY:180,auto:true,priceStatus:"warn"}),
+    row("l","liability",{value:20})]);
+  inventoryEditor={account:ledger,key:jan,drafts:new Map(),confirmed:new Set()};
+  assert.ok(await saveInventory());
+  assert.equal(writes,0);
+  for(const raw of ["","  ","1.2.3","-1","Infinity","NaN"]) assert.throws(()=>parseInventoryValue(by(jan,"s"),raw));
+  assert.equal(parseInventoryValue(by(jan,"c"),"-20"),-20);
+  inventoryEditor.drafts.set("c","120");
+  inventoryEditor.drafts.set("s","22");
+  const original=JSON.stringify(ledger);
+  const preview=inventoryPreview(month,inventoryChanges(inventoryEditor).updates);
+  const pnl=assetProfitAttribution(jan,null,new Map(),preview);
+  assert.equal(pnl.rowPnl.s,20);
+  assert.equal(pnl.rowPnl.c,0);
+  assert.equal(JSON.stringify(ledger),original);
+  assert.equal(writes,0);
+  await saveInventory();
+  assert.equal(writes,1);
+  assert.equal(month.balance[0].value,120);
+  assert.equal(month.balance[1].price,22);
+  inventoryEditor.drafts.set("s","22");
+  assert.equal(inventoryChanges(inventoryEditor).updates.length,0);
+  inventoryEditor.confirmed.add("s");
+  await saveInventory();
+  assert.equal(month.flows.length,1);
+  assert.equal(month.flows[0].amount,20);
+  assert.equal(month.balance[1].priceStatus,"manual");
+  assert.equal(month.balance[1].qty,10);
+  assert.equal(month.balance[1].costBasisCNY,180);
+  assert.equal(assetProfitAttribution(jan,null).rowPnl.s,20);
+  await createMonth(feb);
+  assert.equal(by(feb,"s").priceChecks,undefined);
+  activeMonth=jan;
+  const records=inventoryRecords(month), [first,last]=records.filter(r=>r.stock);
+  assert.equal(last.delta,0);
+  assert.doesNotThrow(()=>loadLedger(ledger));
+  const bad=structuredClone(ledger); bad.months[jan].balance[1].priceChecks[0].price=-1;
+  assert.throws(()=>loadLedger(bad),/单价盘点/);
+  await transact("修正",()=>reviseInventory(first,24));
+  assert.equal(by(jan,"s").price,22);
+  assert.equal(by(jan,"s").priceChecks[1].before,24);
+  await transact("撤销",()=>reviseInventory(last,null));
+  assert.equal(by(jan,"s").price,24);
+  assert.equal(by(feb,"s").price,22);
+  await transact("撤销",()=>reviseInventory(first,null));
+  assert.equal(by(jan,"s").price,20);
+  assert.equal(by(jan,"s").priceStatus,"warn");
+  const balance=records.find(r=>!r.stock);
+  await transact("修正",()=>reviseInventory(balance,140,jan+"-10"));
+  assert.equal(by(feb,"c").value,140);
+  assert.equal(month.flows.length,1);
+  await transact("撤销",()=>reviseInventory(balance,null));
+  assert.equal(by(feb,"c").value,100);
+  inventoryEditor.drafts.set("l","100");
+  await saveInventory();
+  await transact("还款",()=>ledger.months[feb].flows.push(event("repay","r",feb+"-01",{amount:90,fromAssetId:"c",toAssetId:"l"})));
+  const before=JSON.stringify(ledger);
+  assert.equal(await transact("取消盘点",()=>reviseInventory(inventoryRecords(month)[0],null)),false);
+  assert.equal(JSON.stringify(ledger),before);
+  assert.match(alerts.at(-1),/2025-02.*还款/);
+  inventoryEditor.drafts.set("c","101"); failWrite=true;
+  assert.equal(await saveInventory(),false);
+  assert.equal(inventoryEditor.account,ledger);
+  assert.equal(inventoryEditor.drafts.get("c"),"101");
+  assert.equal(JSON.stringify(ledger),before);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("行情与盘点");
+  const key=localMonthKey();
+  addRoot(key,[row("s","stock",{qty:2,price:20,costBasisCNY:40,auto:true,market:"us",symbol:"AAPL",priceStatus:"pending"})]);
+  let finish;
+  fetchStockUpdate=()=>new Promise(resolve=>{finish=resolve;});
+  const pending=requestQuotes(key);
+  inventoryEditor={account:ledger,key,drafts:new Map([["s","24.5"]]),confirmed:new Set()};
+  finish({price:99,priceAt:ymd(new Date())});
+  await pending;
+  assert.equal(by(key,"s").price,20);
+  assert.equal(inventoryEditor.drafts.get("s"),"24.5");
+  await saveInventory();
+  assert.equal(by(key,"s").price,24.5);
+  assert.equal(stockNeedsQuote(by(key,"s"),key,true),false);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("预览与入账一致");
+  const key="2025-01";
+  const m=addRoot(key,[cash(100),row("s","stock",{qty:-2,price:20,costBasisCNY:280,currency:"USD"}),
+    row("f","fund",{value:100,costBasisCNY:80}),row("h","fixed",{value:200,costBasisCNY:200})]);
+  m.fxRates.USD=7;
+  inventoryEditor={account:ledger,key,confirmed:new Set(),drafts:new Map([["s","22"],["f","125"],["h","240"]])};
+  const preview=inventoryPreview(m,inventoryChanges(inventoryEditor).updates);
+  const expected=assetProfitAttribution(key,null,new Map(),preview).rowPnl;
+  assert.equal(expected.s,-28);
+  assert.equal(expected.f,25);
+  assert.equal(expected.h,0);
+  assert.equal(m.flows.length,0);
+  assert.equal(m.balance[1].price,20);
+  assert.ok(await saveInventory());
+  assert.equal(writes,1);
+  assert.deepEqual(assetProfitAttribution(key,null).rowPnl,expected);
+  assert.equal(balanceShare(-308,monthTotals(key)),"100.0%");
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("盘点显示精度");
+  const key="2025-01", amount=98245.12340000001, price=12.345678;
+  const month=addRoot(key,[cash(amount),row("s","stock",{qty:1,price,costBasisCNY:10})]);
+  assert.equal(inventoryDisplay(cash(amount)),"98245");
+  assert.equal(inventoryDisplay(cash(525487.9999999999)),"525488");
+  assert.equal(inventoryDisplay(cash(-502357.5)),"-502358");
+  assert.equal(inventoryDisplay(by(key,"s")),"12.3457");
+  assert.equal(inventoryDisplay({cls:"stock",price:30}),"30.00");
+  inventoryEditor={account:ledger,key,drafts:new Map(),confirmed:new Set()};
+  await saveInventory();
+  assert.equal(writes,0);
+  for(const id of ["c","s"]){
+    inventoryEditor.drafts.set(id,null);
+    inventoryEditor.confirmed.add(id);
+  }
+  await saveInventory();
+  assert.equal(month.flows[0].targetValue,amount);
+  assert.equal(month.flows[0].amount,0);
+  assert.equal(by(key,"s").price,price);
+  inventoryEditor.drafts.set("c","98245");
+  inventoryEditor.drafts.set("s","12.34567");
+  await saveInventory();
+  assert.equal(by(key,"c").value,98245);
+  assert.equal(by(key,"s").price,12.34567);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("投资资产状态");
+  const key="2025-02";
+  const stock=row("s","stock",{auto:true,qty:3,price:20,costBasisCNY:60,priceStatus:"warn"});
+  const m=addRoot(key,[stock]);
+  for(const cls of ["cash","liability","fixed"]){
+    assert.equal(priceStatusBadge({cls,manualPriceAt:key}),"");
+    assert.equal(priceStatusBadge({cls,auto:true,priceStatus:"warn"}),"");
+  }
+  assert.equal(priceStatusBadge({cls:"fund",manualPriceAt:"2025-01"}),"");
+  assert.equal(priceStatusBadge({cls:"stock",auto:true,priceStatus:"pending"}),"");
+  assert.match(priceStatusBadge({cls:"fund",manualPriceAt:key}),/本月已手动确认/);
+  assert.match(priceStatusBadge({...stock,priceStatus:"ok",priceAt:'"test'}),/自动更新成功 · &quot;test/);
+  assert.match(priceStatusBadge(stock),/自动更新失败，尚未手动调整/);
+  assert.match(priceStatusBadge({...stock,manualPriceAt:key}),/本月已手动确认/);
+  await transact("手动确认",()=>recordInventory(stock,21));
+  assert.match(priceStatusBadge(stock),/本月已手动确认/);
+  await transact("撤销确认",()=>reviseInventory(inventoryRecords(m)[0],null));
+  assert.match(priceStatusBadge(stock),/自动更新失败/);
+  assert.doesNotMatch(priceStatusBadge(stock),/button|tabindex|onclick/);
+  assert.doesNotMatch(source("src/js/ui.js"),/data-price-edit|price-status-btn/);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("非投资资产修改提示");
+  const key="2025-01";
+  const m=addRoot(key,[cash(100),row("h","fixed",{value:500,costBasisCNY:500,manualPriceAt:key}),row("l","liability",{value:90})]);
+  const badge=id=>priceStatusBadge(by(key,id),manuallyAdjustedIds(m));
+  await transact("还款",()=>m.flows.push(event("repay","r",key+"-10",{amount:10,fromAssetId:"c",toAssetId:"l"})));
+  for(const id of ["c","h","l"]) assert.equal(badge(id),"");
+  await transact("确认原值",()=>recordInventory(by(key,"c"),90));
+  await transact("补录支出",()=>m.flows.push(expense("e",key+"-05",15)));
+  assert.equal(m.flows[1].amount,15);
+  assert.equal(badge("c"),"");
+  await transact("手动修改",()=>{
+    for(const id of ["c","h","l"]) recordInventory(by(key,id),by(key,id).value+20);
+  });
+  for(const id of ["c","h","l"]) assert.match(badge(id),/本月手动修改过/);
+  assert.equal(manuallyAdjustedIds(loadLedger(ledger).months[key]).size,3);
+  await createMonth("2025-02");
+  assert.equal(manuallyAdjustedIds(ledger.months["2025-02"]).size,0);
+  activeMonth=key;
+  const checks=inventoryRecords(m);
+  await transact("撤销修改",()=>reviseInventory(checks.find(r=>r.assetId==="h"),null));
+  assert.equal(badge("h"),"");
+  await transact("修正回原值",()=>reviseInventory(checks.find(r=>r.assetId==="l"),80,key+"-31"));
+  assert.equal(badge("l"),"");
+  assert.match(badge("c"),/本月手动修改过余额/);
+  assert.ok(manuallyAdjustedIds({flows:[{kind:"valuation",toAssetId:"h",amount:-2}]}).has("h"));
 });
 
 console.log("全部回归测试通过");

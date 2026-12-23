@@ -236,7 +236,8 @@ async function requestNeededQuotes(key,{retry=false,stocks=true,fx=true,stockId=
     if(ledger!==account||ledger.months[key]!==month) return;
     const validStocks=targets.map((t,i)=>({...t,result:priceResults[i]})).filter(t=>{
       const row=month.balance.find(r=>r.id===t.id);
-      return row&&!row.inactive&&quoteIdentity(row)===t.identity;
+      const editing=inventoryEditor?.account===account&&inventoryEditor.key===key&&inventoryEditor.drafts.has(t.id);
+      return row&&!row.inactive&&!editing&&quoteIdentity(row)===t.identity;
     });
     const validFx=currencies.filter(t=>usedCurrencies(key).includes(t.currency)&&fxIdentity(month.fxRates,t.currency)===t.identity);
     if(!validStocks.length&&!validFx.length) return;

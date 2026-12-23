@@ -107,6 +107,11 @@ function replayMonth(monthKey,before=structuredClone(ledger.months[monthKey]),mo
       }
       if(flow.kind==="valuation"&&flow.targetValue!=null){
         const row=assetByFlow(month,flow,"to");
+        // 旧账本可能只有期末差额。把它作为第一笔盘点的推算基准，
+        // 在盘点差额之外保留，才能在撤销最后一笔盘点时恢复原余额。
+        const residual=residuals.get(row.id)||0;
+        if(Math.abs(residual)>=1e-8) row.value+=residual;
+        residuals.delete(row.id);
         flow.amount=flow.targetValue-Number(row.value||0);
       }
       // 兼容旧账本的负金额卖出回补，仍使用原始流水方向写入余额。
@@ -124,10 +129,9 @@ function replayMonth(monthKey,before=structuredClone(ledger.months[monthKey]),mo
       applyFlowToBalance(month.balance,flow,1);
     }catch(error){ throw new Error(`${monthKey} ${flow.date} ${FLOW_TYPES[flow.kind].name}：${error.message}`); }
   }
-  const targets=new Set(month.flows.filter(flow=>flow.kind==="valuation"&&flow.targetValue!=null).map(flow=>flow.toAssetId));
   for(const row of month.balance){
     const delta=residuals.get(row.id)||0;
-    if(Math.abs(delta)<1e-8||targets.has(row.id)) continue;
+    if(Math.abs(delta)<1e-8) continue;
     const field=row.cls==="stock"?"qty":"value";
     row[field]=Number(row[field]||0)+delta;
   }
@@ -145,6 +149,7 @@ function rebuildChildFromParent(parentKey,childKey,before=structuredClone(ledger
   const inherited=parent.balance.map(row=>{
     const result={...row};
     delete result.openedThisMonth;
+    delete result.priceChecks;
     delete result.costBasisFxPending;
     if(isClosed(result)) result.inactive=true; else delete result.inactive;
     return result;
@@ -158,7 +163,7 @@ function rebuildChildFromParent(parentKey,childKey,before=structuredClone(ledger
       return row;
     }
     const result={...row};
-    for(const key of ["price","group","auto","market","symbol","priceStatus","priceAt","priceCheckedOn","manualPriceAt"]){
+    for(const key of ["price","priceChecks","group","auto","market","symbol","priceStatus","priceAt","priceCheckedOn","manualPriceAt"]){
       if(hasOwn(own,key)) result[key]=own[key]; else delete result[key];
     }
     return result;
@@ -271,15 +276,15 @@ function assetOptions(side, selId){
   return opts.map(r=>`<option value="${escapeAttr(r.id)}" ${r.id===selId?"selected":""}>${escapeHTML(assetLabel(r.id))} (${escapeHTML(r.currency||"CNY")})</option>`).join("");
 }
 let flowDialogLedger=null;
-function openFlowDialog(id){
+function openFlowDialog(id,tradeKind=null){
   const editing = id!=null;
   refreshAssetSuggestions();
-  const f = editing ? findFlow(id).f : {kind:"expense",date:activeMonth+"-01"};
+  const f = editing ? findFlow(id).f : {kind:tradeKind||"expense",date:manualValuationDate(activeMonth)};
   const dlg=$("flowDialog");
   $("flowDlgTitle").textContent = editing?"编辑流水":"添加流水";
   $("fdKind").value=f.kind||"expense";
-  $("fdDate").value=f.date||(activeMonth+"-01");
-  $("fdAmount").value=f.kind==="assetIncome"&&f.holdingAmount!=null?f.holdingAmount:(f.amount!=null?f.amount:"");
+  $("fdDate").value=f.date;
+  $("fdAmount").value=f.holdingAmount??f.amount??"";
   $("fdPrincipal").value=f.kind==="repay"?repaymentPrincipal(f):"";
   $("fdInterest").value=f.kind==="repay"?(f.interestAmount??""):"";
   $("fdQty").value=f.qty!=null?f.qty:"";
@@ -290,8 +295,21 @@ function openFlowDialog(id){
   dlg.dataset.edit = editing?id:"";
   flowDialogLedger=ledger;
   dlg.dataset.month=activeMonth;
+  const initial={Cls:"stock",Currency:"CNY",Market:"cn"};
+  for(const field of ["Cls","Name","Group","Account","Currency","Symbol","Market"]){
+    $("ni"+field).value=tradeKind?$("ad"+field).value:(initial[field]||"");
+  }
+  $("niAuto").checked=!!tradeKind&&$("adAuto").checked;
+  if(tradeKind){
+    f[tradeKind==="buy"?"toAssetId":"fromAssetId"]="__new__";
+    $("fdQty").value=$("adQty").value;
+    $("fdPrice").value=$("adPrice").value;
+    $("fdAmount").value=$("adValue").value;
+    $("flowDlgTitle").textContent=tradeKind==="buy"?"买入建仓":"卖出开空";
+  }
   buildFlowFields(f);
   dlg.hidden=false;
+  dlg.querySelector(".modal-box").scrollTop=0;
 }
 // 收集已用过的二级分类(按类型)供 datalist 提示
 function refreshSubcatList(){
@@ -316,7 +334,8 @@ function buildFlowFields(f){
       if((side==="holding"&&ft.newHolding)||(side==="asset"&&ft.newAsset)) opts += `<option value="__new__">＋ 新建资产…</option>`;
       if(!opts){ wrap.innerHTML=`<span class="mut">无可选${escapeHTML(label)}，请先在资产负债表添加</span>`; return; }
       wrap.innerHTML=`<select id="${selId}">${opts}</select>`;
-      $(selId).addEventListener("change",()=>{ toggleNewInvest(); refreshExchangeRate(); });
+      if(curVal) $(selId).value=curVal;
+      $(selId).addEventListener("change",()=>{ toggleNewInvest(); refreshExchangeRate(); refreshInventoryHint(); });
     }
   };
   mkSide(ft.from,"fd-from-wrap","fdFrom", f?f.fromAssetId:null, f?f.fromText:"");
@@ -327,11 +346,45 @@ function buildFlowFields(f){
   $("fd-subcat").style.display = ft.subcat?"":"none";
   refreshSubcatList();
   toggleNewInvest();
-  refreshQtyPriceMode();
-  refreshExchangeRate();
-  if(f?.fxRate && !$("fd-fx").hidden) $("fdFxRate").value=f.fxRate;
+  refreshExchangeRate(f);
+  refreshInventoryHint();
 }
-function refreshExchangeRate(){
+function refreshInventoryHint(){
+  const hint=$("fdInventoryHint"), date=$("fdDate").value;
+  const m=ledger.months[activeMonth], ft=FLOW_TYPES[$("fdKind").value];
+  const ids=new Set();
+  if(ft.from!=="free"&&!ft.assetIncome) ids.add($("fdFrom")?.value);
+  if(ft.to!=="free") ids.add($("fdTo")?.value);
+  const pos=m.flows.findIndex(f=>f.id===$("flowDialog").dataset.edit);
+  const affected=m.flows.filter((f,i)=>f.kind==="valuation"&&f.targetValue!=null&&ids.has(f.toAssetId)&&
+    (date<f.date||date===f.date&&pos>=0&&pos<i));
+  hint.hidden=!isValidDateKey(date,activeMonth)||!affected.length;
+  const labels=[...new Set(affected.map(f=>assetLabel(f.toAssetId)))].join("、");
+  hint.textContent=hint.hidden?"":"本笔排在「"+labels+"」的盘点之前，保存后将重算盘点差额，保留确认值。";
+}
+// 以最后编辑的一端为准。重新打开时优先保留实际到账，避免用显示汇率反算。
+function transferFromRate(amount,rate){
+  // 仅去掉乘法带来的浮点尾差，用户直接录入的到账金额始终原样保留。
+  return Number((amount*rate).toPrecision(15));
+}
+function syncTransfer(source){
+  const box=$("fd-received");
+  if(box.hidden) return;
+  if(source) box.dataset.source=source;
+  const received=box.dataset.source==="received";
+  const dependent=$(received?"fdFxRate":"fdReceived");
+  try{
+    const amount=parseArithmetic($("fdAmount").value);
+    const input=received?parseArithmetic($("fdReceived").value):Number($("fdFxRate").value);
+    const value=received?input/amount:transferFromRate(amount,input);
+    dependent.value=amount>0&&input>0&&value>0&&Number.isFinite(value)?String(value):"";
+  }catch{ dependent.value=""; }
+}
+function refreshExchangeRate(f=null){
+  const transfer=$("fdKind").value==="transfer";
+  $("fd-received").hidden=true;
+  $("fdReceived").value="";
+  if(transfer) $("fdAmountLabel").textContent="转出金额";
   const ft=FLOW_TYPES[$("fdKind").value];
   const holdSel=(ft.from==="holding"||ft.from==="asset")?$("fdFrom"):(ft.to==="holding"?$("fdTo"):null);
   const cashSel=ft.from==="cash"?$("fdFrom"):(ft.to==="cash"?$("fdTo"):null);
@@ -350,8 +403,15 @@ function refreshExchangeRate(){
   const usable=c=>rates[c]&&!(c!=="CNY"&&rates[c]===1&&!rates._status?.[c]);
   const rate=usable(baseCur)&&usable(quoteCur)?rates[baseCur]/rates[quoteCur]:null;
   $("fdFxLabel").textContent=`汇率（1 ${baseCur} = ? ${quoteCur}）`;
-  $("fdFxRate").value=rate==null?"":rate.toFixed(6).replace(/0+$/,"").replace(/\.$/,"");
+  $("fdFxRate").value=f?.fxRate??rate??"";
   box.hidden=false;
+  if(transfer){
+    $("fdAmountLabel").textContent="转出金额（"+baseCur+"）";
+    $("fdReceivedLabel").textContent="到账金额（"+quoteCur+"）";
+    $("fd-received").hidden=false;
+    $("fdReceived").value=f?.toAmount??"";
+    syncTransfer(f?.toAmount!=null?"received":"rate");
+  }
 }
 function assetById(id){ return ledger.months[activeMonth]?.balance.find(row=>row.id===id)||null; }
 function flowAssetSelector(){
@@ -383,7 +443,7 @@ function flowUsesQtyPrice(){
 function refreshQtyPriceMode(){
   const kind=$("fdKind").value;
   // 清仓仅适用于卖出，还清仅适用于还款。
-  const canLiq = kind==="sell"||kind==="repay";
+  const canLiq = (kind==="sell"&&$("fdFrom")?.value!=="__new__")||kind==="repay";
   $("fd-liquidate").hidden = !canLiq;
   $("fdLiqLabel").textContent = kind==="repay" ? "还清（结清全部本金）" : "清仓（全部卖出当前持仓）";
   if(!canLiq && $("fdLiquidate")) $("fdLiquidate").checked=false;
@@ -413,7 +473,12 @@ function applyLiquidate(){
 }
 // 新建资产: 股票显示数量/自动更新, 固定资产不显示
 function updateNiCls(){
-  const isStock = $("niCls") ? $("niCls").value==="stock" : true;
+  const kind=$("fdKind").value;
+  for(const opt of $("niCls").options){
+    opt.disabled=kind==="sell"?opt.value!=="stock":kind==="buy"&&opt.value==="cash";
+    if(opt.disabled&&opt.selected) $("niCls").value="stock";
+  }
+  const isStock=$("niCls").value==="stock";
   if($("ni-stock-only")) $("ni-stock-only").style.display = isStock?"":"none";
   if(!isStock && $("ni-auto-fields")) $("ni-auto-fields").style.display="none";
   else if($("niAuto")) $("ni-auto-fields").style.display=$("niAuto").checked?"":"none";
@@ -421,10 +486,17 @@ function updateNiCls(){
 }
 $("niAuto").addEventListener("change",()=>{ $("ni-auto-fields").style.display=$("niAuto").checked?"":"none"; });
 $("fdLiquidate").addEventListener("change",applyLiquidate);
-$("fdDate").addEventListener("change",applyLiquidate);
+$("fdDate").addEventListener("change",()=>{ applyLiquidate(); refreshInventoryHint(); });
+$("fdDate").addEventListener("input",refreshInventoryHint);
+$("fdAmount").addEventListener("input",()=>syncTransfer());
+$("fdReceived").addEventListener("input",()=>syncTransfer("received"));
+$("fdFxRate").addEventListener("input",()=>syncTransfer("rate"));
 $("niCls").addEventListener("change",updateNiCls);
 $("niCurrency").addEventListener("change",refreshExchangeRate);
-$("fdKind").addEventListener("change",()=>buildFlowFields(null));
+$("fdKind").addEventListener("change",()=>{
+  if(!$("flowDialog").dataset.edit) $("flowDlgTitle").textContent="添加流水";
+  buildFlowFields(null);
+});
 $("btnFlowCancel").addEventListener("click",()=>{ $("flowDialog").hidden=true; });
 function buildFlowDraft(){
   const m=ledger.months[activeMonth], kind=$("fdKind").value, ft=FLOW_TYPES[kind];
@@ -445,6 +517,7 @@ function buildFlowDraft(){
     const name=textValue($("niName").value,80), cls=$("niCls").value;
     if(!name) throw new Error("请填写新建资产的项目名称");
     if(!["stock","fund","cash","fixed"].includes(cls)) throw new Error("新建资产类型无效");
+    if(kind==="buy"&&cls==="cash") throw new Error("买入仅支持股票、基金或固定资产");
     if(kind==="sell"&&cls!=="stock") throw new Error("做空仅支持股票资产");
     newAsset={id:uid("a"),cls,group:textValue($("niGroup").value,80)||"未分组",name,account:textValue($("niAccount").value,80),currency:textValue($("niCurrency").value,12)||"CNY",openedThisMonth:true};
     if(cls==="stock"){
@@ -460,7 +533,7 @@ function buildFlowDraft(){
   }
   const hold=ft.from==="holding"||ft.from==="asset"?from.asset:((ft.to==="holding"||ft.to==="asset"&&ft.newAsset)?to.asset:null);
   const usesQtyPrice=flowUsesQtyPrice();
-  const date=$("fdDate").value||(activeMonth+"-01");
+  const date=$("fdDate").value;
   if(!isValidDateKey(date,activeMonth)) throw new Error("流水日期必须是当前月份内的有效日期");
   if(kind==="transfer"&&from.asset?.id===to.asset?.id) throw new Error("转出与转入账户不能相同");
   if(kind==="repay"&&(from.asset?.currency||"CNY")!==(to.asset?.currency||"CNY")) throw new Error("跨币种还款请先转账换汇，再从同币种现金账户还款");
@@ -497,9 +570,12 @@ function buildFlowDraft(){
     rec.holdingAmount=rec.amount; rec.amount=rec.holdingAmount*rate;
     rec.fxRate=rate; rec.holdingCurrency=holdCur; rec.currency=cashCur;
   }else if(ft.from==="cash"&&ft.to==="cash"&&from.asset.currency!==to.asset.currency){
-    const rate=Number($("fdFxRate").value);
-    if(!Number.isFinite(rate)||rate<=0) throw new Error("请填写有效换汇汇率");
-    rec.toAmount=rec.amount*rate; rec.fxRate=rate; rec.toCurrency=to.asset.currency; rec.currency=from.asset.currency;
+    const byAmount=$("fd-received").dataset.source==="received";
+    rec.toAmount=byAmount?parseArithmetic($("fdReceived").value,"到账金额"):transferFromRate(rec.amount,Number($("fdFxRate").value));
+    rec.fxRate=byAmount?rec.toAmount/rec.amount:Number($("fdFxRate").value);
+    if(!Number.isFinite(rec.toAmount)||rec.toAmount<=0||!Number.isFinite(rec.fxRate)||rec.fxRate<=0)
+      throw new Error("到账金额与换汇汇率必须大于 0");
+    rec.toCurrency=to.asset.currency; rec.currency=from.asset.currency;
   }else rec.currency=(from.asset||to.asset)?.currency||"CNY";
   return {rec,newAsset};
 }

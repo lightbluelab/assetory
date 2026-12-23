@@ -116,7 +116,7 @@ async function createMonth(k){
       const parent=ledger.months[prev];
       month.balance=parent.balance.map(row=>{
         const copy={...row};
-        for(const field of ["openedThisMonth","priceStatus","priceAt","priceCheckedOn","manualPriceAt","costBasisFxPending"]) delete copy[field];
+        for(const field of ["openedThisMonth","priceChecks","priceStatus","priceAt","priceCheckedOn","manualPriceAt","costBasisFxPending"]) delete copy[field];
         if(copy.auto) copy.priceStatus="pending";
         if(isClosed(copy)) copy.inactive=true; else delete copy.inactive;
         return copy;
@@ -166,11 +166,57 @@ window.addEventListener("resize",()=>{
   $("monthPanel").querySelectorAll("table.balance,table.flow").forEach(syncTableColumnSpan);
 });
 
+function balanceShare(value,totals){
+  const base=value<0?totals.liab:totals.assets;
+  return (base?Math.abs(value/base*100):0).toFixed(1)+"%";
+}
+function balanceSubtotal(items,totals,rowPnl,values){
+  let assets=0,debts=0,profit=0;
+  for(const {r} of items){
+    const value=values.get(r.id);
+    if(value>=0) assets+=value; else debts+=value;
+    profit+=rowPnl[r.id]||0;
+  }
+  const share=assets&&debts?`资 ${balanceShare(assets,totals)} · 债 ${balanceShare(debts,totals)}`:balanceShare(assets||debts,totals);
+  return {sum:assets+debts,profit,share};
+}
+
+function manuallyAdjustedIds(month){
+  // 新盘点按录入时是否修改判断，旧记录只能依据调整差额。
+  return new Set(month.flows.filter(f=>f.kind==="valuation"&&(f.directEdit??(Math.abs(f.amount)>1e-8)))
+    .map(f=>f.toAssetId));
+}
+function priceStatusBadge(row,adjustedIds){
+  const badge=(state,icon,label)=>{
+    const text=escapeAttr(label);
+    return `<span class="badge price-status ${state}" role="img" aria-label="${text}" title="${text}">${icon}</span>`;
+  };
+  if(row.cls!=="stock"&&row.cls!=="fund"){
+    if(!adjustedIds?.has(row.id)) return "";
+    return badge("manual-ok","手",row.cls==="fixed"?"本月手动修改过估值":"本月手动修改过余额");
+  }
+  if(row.manualPriceAt===activeMonth||(!row.manualPriceAt&&row.priceStatus==="manual"))
+    return badge("manual-ok","手","本月已手动确认");
+  if(!row.auto) return "";
+  if(row.priceStatus==="ok") return badge("ok","✓","自动更新成功"+(row.priceAt?" · "+row.priceAt:""));
+  if(row.priceStatus==="warn") return badge("warn","!","自动更新失败，尚未手动调整");
+  return "";
+}
+
 function renderMonthPanel(){
   const el = $("monthPanel");
+  if(inventoryEditor?.account!==ledger||inventoryEditor?.key!==activeMonth){
+    inventoryEditor={account:ledger,key:activeMonth,drafts:new Map(),confirmed:new Set(),expanded:false,correction:null};
+  }
+  if(!balanceEditMode){ inventoryEditor.drafts.clear(); inventoryEditor.confirmed.clear(); }
+  const focused=document.activeElement;
+  const restoreId=balanceEditMode&&focused?.dataset.inventory;
+  const selection=restoreId?[focused.selectionStart,focused.selectionEnd]:null;
+  const scrollLeft=el.querySelector(".balance-table-wrap")?.scrollLeft||0;
   if(!ledger){ el.innerHTML = `<div class="empty">请先「新建账本」或「打开…」一个账本。</div>`; return; }
   if(!activeMonth){ el.innerHTML = `<div class="empty">还没有月份，点上方「＋ 添加月份」开始。</div>`; return; }
   const m = ledger.months[activeMonth];
+  const records=inventoryRecords(m);
   const t = monthTotals(activeMonth);
   const net = t.net || 0;
   const prevKey=previousAvailableMonthKey(activeMonth);
@@ -178,8 +224,13 @@ function renderMonthPanel(){
   const cashFlow=cashFlowTotals(activeMonth);
   const prevCashFlow=prevKey ? cashFlowTotals(prevKey) : null;
   const assetPnl=assetProfitAttribution(activeMonth,prevKey);
-  const pnlDetails=new Map(assetPnl.entries.map(entry=>[entry.id,entry]));
-  const manualFields=new Set((reconcile(activeMonth)?.issues||[]).filter(i=>i.id&&i.field).map(i=>`${i.id}:${i.field}`));
+  let pnlDetails=new Map(assetPnl.entries.map(entry=>[entry.id,entry]));
+  const adjustedIds=manuallyAdjustedIds(m);
+  const manualQty=new Set();
+  for(const issue of reconcile(activeMonth)?.issues||[]){
+    if(issue.field==="value") adjustedIds.add(issue.id);
+    if(issue.field==="qty") manualQty.add(issue.id);
+  }
   const metricCard=(label,value,prevValue)=>{
     const valueClass=value<0?"neg":"";
     if(prevValue==null) return `<div class="card"><div class="label">${label}</div><div class="value num ${valueClass}">${amount(value)}</div></div>`;
@@ -204,81 +255,61 @@ function renderMonthPanel(){
   };
 
   // 按分组聚合
-  const groups = {};
+  const groups = Object.create(null);
+  const balanceValues=new Map(m.balance.map(row=>[row.id,rowCNY(row)]));
   const visibleBalance=m.balance.map((r,idx)=>({r,idx})).filter(({r})=>!r.inactive || assetPnl.rowPnl[r.id]);
   visibleBalance.forEach(({r,idx})=>{ (groups[r.group||"未分组"] ||= []).push({r,idx}); });
   // 分组之间按组总金额降序
   const groupNames = Object.keys(groups).sort((a,b)=>{
-    const sa=groups[a].reduce((s,x)=>s+rowCNY(x.r),0);
-    const sb=groups[b].reduce((s,x)=>s+rowCNY(x.r),0);
+    const sa=groups[a].reduce((s,x)=>s+balanceValues.get(x.r.id),0);
+    const sb=groups[b].reduce((s,x)=>s+balanceValues.get(x.r.id),0);
     return sb-sa;
   });
-  const sortedGroups=groupNames.map(name=>({name,items:groups[name].slice().sort((a,b)=>rowCNY(b.r)-rowCNY(a.r))}));
+  const sortedGroups=groupNames.map(name=>({name,items:groups[name].slice().sort((a,b)=>balanceValues.get(b.r.id)-balanceValues.get(a.r.id))}));
 
   let body = "";
   if(!visibleBalance.length){
     body = `<tr><td colspan="9" class="empty">本月暂无资产条目，点「＋ 添加资产」开始。</td></tr>`;
   }else{
     sortedGroups.forEach(({name:g,items})=>{
-      let gSum=0, gPnl=0, gAssets=0, gLiabs=0;
-      items.forEach(({r})=>{ const value=rowCNY(r); gSum+=value; gPnl+=assetPnl.rowPnl[r.id]||0; if(value>=0) gAssets+=value; else gLiabs+=Math.abs(value); });
       // 分组标题行
       body += `<tr class="group-head"><td colspan="9">${escapeHTML(g)}</td></tr>`;
       // 资产行
       body += items.map(({r,idx})=>{
-        const cls=ASSET_CLASSES[r.cls]; const cny=rowCNY(r);
-        const pct = cny<0 ? (t.liab?Math.abs(cny/t.liab*100):0) : (t.assets?cny/t.assets*100:0);
+        const cls=ASSET_CLASSES[r.cls], cny=balanceValues.get(r.id);
         const pnl=assetPnl.rowPnl[r.id]||0;
-        const manual=field=>manualFields.has(`${r.id}:${field}`)?`<span class="badge manual" title="该字段存在未由流水解释的手动调整">手调</span> `:"";
-        const manualPriceBadge=r.manualPriceAt===activeMonth
-          ? ` <span class="badge manual-ok" title="本月已人工校正">✓</span>`
-          : ` <button type="button" class="badge manual price-status-btn" data-price-edit="${idx}" title="需要人工维护；点击修改价格" aria-label="修改价格">✎</button>`;
-        let priceCell="-";
-        if(r.cls==="stock"){
-          const badge = (r.auto && r.priceStatus==="ok")?`<span class="badge ok" title="已更新 ${escapeAttr(r.priceAt||"")}">✓</span>`
-                     : ((r.auto && r.priceStatus==="warn")?`<button type="button" class="badge warn price-status-btn" data-price-edit="${idx}" title="自动获取失败；点击手动修改价格" aria-label="修改价格">❗</button>`
-                     : ((r.auto&&r.manualPriceAt===activeMonth)?`<span class="badge manual-ok" title="已手动修正">✓</span>`:(r.auto?"":manualPriceBadge)));
-          priceCell=`${moneyCell(r.price,r.currency||"CNY",fmtPrice)} ${badge}`;
-        }else if(!cls.hasQty){
-          priceCell=moneyCell(rowNative(r),r.currency||"CNY")+(valuationPolicy(r)?.trackFreshness?manualPriceBadge:"");
-        }
+        const qtyBadge=manualQty.has(r.id)?`<span class="badge manual" title="该字段存在未由流水解释的手动调整">手调</span> `:"";
+        const priceCell=cls.hasQty?moneyCell(r.price,r.currency||"CNY",fmtPrice):moneyCell(rowNative(r),r.currency||"CNY");
         const autoBtn = (cls&&cls.hasAuto&&r.auto)
           ? `<button class="mini icon-btn" data-price="${idx}" title="更新股价：${escapeAttr(r.market||"")}:${escapeAttr(r.symbol||"")}" aria-label="更新股价">↻</button>` : "";
-        return `<tr>
+        return `<tr data-balance-row="${idx}">
           <td>${escapeHTML(r.name||"-")}${r.symbol?` <span class="mut">${escapeHTML(r.market||"")}${r.market?":":""}${escapeHTML(r.symbol)}</span>`:""} ${positionBadge(r)}</td>
           <td>${escapeHTML(cls?cls.name:r.cls)}</td>
           <td>${escapeHTML(cls&&cls.hasAccount?(r.account||"-"):"-")}</td>
-          <td class="num">${cls&&cls.hasQty?manual("qty")+fmtQuantity(r.qty):"-"}</td>
-          <td class="num">${priceCell}</td>
-          <td class="num ${cny<0?"neg":""}">${manual("value")}${fmtMoney(cny)}</td>
-          <td class="num mut">${pct.toFixed(1)}%</td>
-          <td class="num">${pnlCell(pnl,r.id)}</td>
-          <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格" aria-label="编辑资产">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
+          <td class="num">${cls&&cls.hasQty?qtyBadge+fmtQuantity(r.qty):"-"}</td>
+          <td class="num">${balanceEditMode?inventoryInput(r):priceCell}${priceStatusBadge(r,adjustedIds)}</td>
+          <td class="num ${cny<0?"neg":""}"><span data-total>${fmtMoney(cny)}</span></td>
+          <td class="num mut" data-share>${balanceShare(cny,t)}</td>
+          <td class="num" data-pnl>${pnlCell(pnl,r.id)}</td>
+          <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="资产设置" aria-label="资产设置">⚙</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
         </tr>`;
       }).join("");
       // 分组汇总行
-      const assetShare=t.assets?(gAssets/t.assets*100):0;
-      const liabilityShare=t.liab?(gLiabs/Math.abs(t.liab)*100):0;
-      const gPct = gAssets&&gLiabs
-        ? `资 ${assetShare.toFixed(1)}% · 债 ${liabilityShare.toFixed(1)}%`
-        : `${(gLiabs?liabilityShare:assetShare).toFixed(1)}%`;
+      const {sum,profit,share}=balanceSubtotal(items,t,assetPnl.rowPnl,balanceValues);
       body += `<tr class="subtotal"><td class="subtotal-label">小计</td><td></td><td></td><td></td><td></td>
-        <td class="num subtotal-amount ${gSum<0?"neg":""}">${fmtMoney(gSum)}</td><td class="num mut subtotal-pct">${gPct}</td><td class="num">${pnlCell(gPnl)}</td><td></td></tr>`;
+        <td class="num subtotal-amount ${sum<0?"neg":""}">${fmtMoney(sum)}</td><td class="num mut subtotal-pct">${share}</td><td class="num" data-pnl>${pnlCell(profit)}</td><td></td></tr>`;
     });
   }
   const mobileBalance = sortedGroups.map(({name:g,items})=>{
     return `<div class="mobile-group">${escapeHTML(g)}</div>`+items.map(({r,idx})=>{
-      const cls=ASSET_CLASSES[r.cls], cny=rowCNY(r), pct=cny<0?(t.liab?Math.abs(cny/t.liab*100):0):(t.assets?cny/t.assets*100:0);
+      const cls=ASSET_CLASSES[r.cls], cny=balanceValues.get(r.id);
       const pnl=assetPnl.rowPnl[r.id]||0;
-      const needsManualPrice=valuationPolicy(r)?.trackFreshness&&r.manualPriceAt!==activeMonth;
-      const failedAutoPrice=r.cls==="stock"&&r.auto&&r.priceStatus==="warn";
-      const priceAction=(needsManualPrice||failedAutoPrice)?` <button type="button" class="badge ${failedAutoPrice?"warn":"manual"} price-status-btn" data-price-edit="${idx}" title="点击修改价格" aria-label="修改价格">${failedAutoPrice?"❗":"✎"}</button>`:"";
-      const price=(cls.hasQty?`${fmtQuantity(r.qty)} × ${fmtPrice(r.price)} ${escapeHTML(r.currency||"CNY")}`:moneyCell(rowNative(r),r.currency||"CNY"))+priceAction;
+      const price=cls.hasQty?`${fmtQuantity(r.qty)} × ${fmtPrice(r.price)} ${escapeHTML(r.currency||"CNY")}`:moneyCell(rowNative(r),r.currency||"CNY");
       const autoBtn=(cls.hasAuto&&r.auto)?`<button class="mini icon-btn" data-price="${idx}" title="更新股价">↻</button>`:"";
-      return `<article class="mobile-asset"><div class="mobile-title"><span>${escapeHTML(r.name||"-")} ${positionBadge(r)}</span><span class="${cny<0?"neg":""}">${fmtMoney(cny)}</span></div>
-        <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占${pct.toFixed(1)}%</span></div>
-        <div class="mobile-values"><span>${price}</span><span>本月 ${pnlCell(pnl,r.id)}</span></div>
-        <div class="mobile-ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="编辑资产与价格">✎</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产">×</button></div></article>`;
+      return `<article class="mobile-asset" data-balance-row="${idx}"><div class="mobile-title"><span>${escapeHTML(r.name||"-")} ${positionBadge(r)}</span><span data-total class="${cny<0?"neg":""}">${fmtMoney(cny)}</span></div>
+        <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占<span data-share>${balanceShare(cny,t)}</span></span></div>
+        <div class="mobile-values"><span>${balanceEditMode?(cls.hasQty?fmtQuantity(r.qty)+" 股":"原币余额"):price}${priceStatusBadge(r,adjustedIds)}</span><span>本月盈亏 <span data-pnl>${pnlCell(pnl,r.id)}</span></span></div>
+        ${inventoryInput(r)}<div class="mobile-ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="资产设置" aria-label="资产设置">⚙</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产">×</button></div></article>`;
     }).join("");
   }).join("");
 
@@ -300,8 +331,11 @@ function renderMonthPanel(){
         <button class="primary mini" id="btnAddAsset">＋ 添加资产</button>
       </div>
     </div>
+    ${balanceEditMode?`<div class="inventory-help">按原币盘点 · ${manualValuationDate(activeMonth)}
+      <span>表内实时预览，完成编辑后保存。回车可确认原值并移到下一行，Esc 撤回本行。</span>
+      <span id="inventoryStatus" role="status"></span></div>`:""}
     <div class="table-wrap balance-table-wrap"><table class="balance">
-      <thead><tr><th>项目</th><th>类别</th><th>账户</th><th>数量</th><th>价格</th><th>金额(¥)</th><th>占比</th><th>本月盈亏</th><th>操作</th></tr></thead>
+      <thead><tr><th>项目</th><th>类别</th><th>账户</th><th>数量</th><th>单价 / 余额</th><th>金额(¥)</th><th>占比</th><th>本月盈亏</th><th>操作</th></tr></thead>
       <tbody>${body}</tbody>
     </table></div>
     <div class="balance-mobile">${mobileBalance||`<div class="empty">本月暂无资产条目</div>`}</div>
@@ -315,6 +349,7 @@ function renderMonthPanel(){
       <thead><tr><th>日期</th><th>类型</th><th>流出方</th><th>流入方</th><th>金额</th><th>备注</th><th>操作</th></tr></thead>
       <tbody>${renderFlowRows()}</tbody>
     </table></div>
+    ${renderInventoryHistory(records)}
     <p class="hint">流水会自动更新资产负债表及后续月份。已确认的余额按盘点日期保护，盘点后的流水继续生效。</p>`;
 
   // 事件
@@ -327,11 +362,40 @@ function renderMonthPanel(){
       el.querySelector(".balance-mobile")?.classList.toggle("editing",editing);
     }
     syncTableColumnSpan(table);
-    button.textContent=editing?"完成":"编辑";
+    button.textContent=editing?(selector===".balance"?"完成编辑":"完成"):"编辑";
   };
   setTableEditing(".balance",$("btnBalanceEdit"),balanceEditMode);
   setTableEditing(".flow",$("btnFlowEdit"),flowEditMode);
-  $("btnBalanceEdit").addEventListener("click",e=>{ balanceEditMode=!balanceEditMode; setTableEditing(".balance",e.currentTarget,balanceEditMode); });
+  $("btnBalanceEdit").addEventListener("click",()=>{
+    if(balanceEditMode) return saveInventory();
+    balanceEditMode=true;
+    renderMonthPanel();
+  });
+  if(balanceEditMode) bindInventoryInputs(el,preview=>{
+    const pnl=preview===m?assetPnl:assetProfitAttribution(activeMonth,prevKey,new Map(),preview);
+    pnlDetails=new Map(pnl.entries.map(entry=>[entry.id,entry]));
+    const totals=balanceTotals(preview.balance,preview.fxRates);
+    const values=new Map(preview.balance.map(r=>[r.id,rowCNY(r)]));
+    el.querySelectorAll("[data-balance-row]").forEach(line=>{
+      const id=m.balance[+line.dataset.balanceRow].id, value=values.get(id);
+      const total=line.querySelector("[data-total]");
+      total.textContent=fmtMoney(value);
+      (total.closest("td")||total).classList.toggle("neg",value<0);
+      line.querySelector("[data-share]").textContent=balanceShare(value,totals);
+      line.querySelector("[data-pnl]").innerHTML=pnlCell(pnl.rowPnl[id],id);
+    });
+    el.querySelectorAll(".balance .subtotal").forEach((line,i)=>{
+      const {sum,profit,share}=balanceSubtotal(sortedGroups[i].items,totals,pnl.rowPnl,values);
+      const total=line.querySelector(".subtotal-amount");
+      total.textContent=fmtMoney(sum);
+      total.classList.toggle("neg",sum<0);
+      line.querySelector(".subtotal-pct").textContent=share;
+      line.querySelector("[data-pnl]").innerHTML=pnlCell(profit);
+    });
+  });
+  bindInventoryHistory(records);
+  el.querySelector(".balance-table-wrap").scrollLeft=scrollLeft;
+  if(restoreId) focusInventory(restoreId,selection);
   $("btnFlowEdit").addEventListener("click",e=>{ flowEditMode=!flowEditMode; setTableEditing(".flow",e.currentTarget,flowEditMode); });
   $("btnAddAsset").addEventListener("click",()=>openAssetDialog(null));
   $("btnUpdateAll")?.addEventListener("click",()=>requestNeededQuotes(activeMonth,{retry:true}));
@@ -355,7 +419,6 @@ function renderMonthPanel(){
     });
   }));
   el.querySelectorAll("[data-price]").forEach(b=>b.addEventListener("click",()=>updateOnePrice(+b.dataset.price)));
-  el.querySelectorAll("[data-price-edit]").forEach(b=>b.addEventListener("click",()=>openPriceEditor(+b.dataset.priceEdit)));
   $("btnAddFlow").addEventListener("click",()=>openFlowDialog(null));
   el.querySelectorAll("[data-fedit]").forEach(b=>b.addEventListener("click",()=>openFlowDialog(b.dataset.fedit)));
   el.querySelectorAll("[data-fdel]").forEach(b=>b.addEventListener("click",()=>deleteFlow(b.dataset.fdel)));
@@ -479,14 +542,276 @@ function manualValuationDate(monthKey){
   const [year,month]=monthKey.split("-").map(Number);
   return `${monthKey}-${String(new Date(year,month,0).getDate()).padStart(2,"0")}`;
 }
-function supportsManualValuationFlow(row){ return valuationPolicy(row)?.record===true; }
+function inventoryValue(row){ return row.cls==="stock"?row.price:row.value; }
+function inventoryDisplay(row){
+  // 与浏览态共用小数位规则，输入框不带千分位分隔符。
+  const format=row.cls==="stock"?fmtPrice:fmtMoney;
+  return format(inventoryValue(row)).replaceAll(",","");
+}
+function parseInventoryValue(row,raw,relative=false){
+  const text=String(raw).trim();
+  const value=Number(text);
+  if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)||!Number.isFinite(value))
+    throw new Error("请填写有效数字");
+  if(!relative&&value<0&&row.cls!=="cash") throw new Error("仅现金账户可填写负余额");
+  return value;
+}
+// 股票只改变月末单价，不参与数量和现金的流水重放。
+function recordInventory(row,value,month=ledger.months[activeMonth]){
+  const date=manualValuationDate(activeMonth);
+  if(row.cls==="stock"){
+    (row.priceChecks??=[]).push({id:uid("p"),date,before:row.price,price:value,
+      priorStatus:row.priceStatus??null,priorManual:row.manualPriceAt===activeMonth});
+    row.price=value;
+    row.manualPriceAt=activeMonth;
+    if(row.auto) row.priceStatus="manual";
+  }else if(valuationPolicy(row)?.record){
+    month.flows.push({id:uid("f"),kind:"valuation",date,toAssetId:row.id,
+      amount:0,targetValue:value,directEdit:value!==row.value,currency:row.currency,note:"手工盘点"});
+    if(valuationPolicy(row).trackFreshness) row.manualPriceAt=activeMonth;
+  }
+}
+function inventoryInput(row){
+  if(!balanceEditMode) return "";
+  const value=inventoryEditor.drafts.get(row.id)??inventoryDisplay(row);
+  const label=row.cls==="stock"?"单价":"余额";
+  return `<label class="inventory-input">
+    <input data-inventory="${escapeAttr(row.id)}" inputmode="decimal" enterkeyhint="next" aria-label="${escapeAttr(assetLabel(row.id)+" "+label)}" value="${escapeAttr(value)}"><span>${escapeHTML(row.currency)}</span>
+  </label>`;
+}
+function visibleInventoryInputs(){
+  return [...$("monthPanel").querySelectorAll("[data-inventory]")].filter(input=>input.getClientRects().length);
+}
+function focusInventory(id,selection){
+  const input=visibleInventoryInputs().find(field=>field.dataset.inventory===id);
+  if(!input) return;
+  input.focus({preventScroll:!!selection});
+  if(selection) input.setSelectionRange(...selection);
+  else { input.select(); input.scrollIntoView({block:"nearest",inline:"nearest"}); }
+}
+function inventoryChanges(state){
+  const updates=[], errors=new Map();
+  for(const [id,raw] of state.drafts){
+    const row=assetById(id);
+    if(!row) continue;
+    try{
+      // 未输入就按回车时确认账本原值，不能用显示值覆盖原始精度。
+      const value=raw===null?inventoryValue(row):parseInventoryValue(row,raw);
+      if(state.confirmed.has(id)||value!==inventoryValue(row)) updates.push({id,value});
+    }catch(error){ errors.set(id,`${row.name}：${error.message}`); }
+  }
+  return {updates,errors};
+}
+// 只在副本中重放本月。输入过程中不写账本、不触发跨月同步，也不重排正在编辑的行。
+function inventoryPreview(month,updates){
+  if(!updates.length) return month;
+  const preview=structuredClone({...month,changeLog:[]});
+  const rows=new Map(preview.balance.map(row=>[row.id,row]));
+  for(const {id,value} of updates) recordInventory(rows.get(id),value,preview);
+  if(preview.flows.length!==month.flows.length) replayMonth(activeMonth,month,preview);
+  return preview;
+}
+async function saveInventory(){
+  const state=inventoryEditor;
+  const {updates,errors}=inventoryChanges(state);
+  if(errors.size){
+    const [id,message]=errors.entries().next().value;
+    focusInventory(id); alert(message);
+    return false;
+  }
+  if(!updates.length){
+    balanceEditMode=false;
+    renderMonthPanel();
+    return true;
+  }
+  const entries=new Map(state.drafts);
+  const ok=await transact("手工盘点",()=>{
+    for(const {id,value} of updates) recordInventory(assetById(id),value);
+  },{render:false});
+  if(ok&&inventoryEditor===state){
+    for(const [id,raw] of entries) if(state.drafts.get(id)===raw){
+      state.drafts.delete(id);
+      state.confirmed.delete(id);
+    }
+    if(!state.drafts.size) balanceEditMode=false;
+  }
+  renderMonthTabs(); renderMonthPanel(); renderTrend();
+  return ok;
+}
+function bindInventoryInputs(el,paint){
+  const fields=[...el.querySelectorAll("[data-inventory]")], state=inventoryEditor;
+  const refresh=()=>{
+    const {updates,errors}=inventoryChanges(state);
+    const changed=new Set(updates.map(u=>u.id));
+    const status=$("inventoryStatus");
+    for(const field of fields){
+      const id=field.dataset.inventory;
+      field.classList.toggle("pending",changed.has(id));
+      field.setAttribute("aria-invalid",String(errors.has(id)));
+    }
+    status.textContent=errors.size?errors.values().next().value:updates.length?`待保存 ${updates.length} 项`:"";
+    const month=ledger.months[activeMonth];
+    let preview;
+    try{ preview=inventoryPreview(month,updates); }
+    catch(error){ status.textContent=error.message; preview=month; }
+    paint(preview);
+  };
+  for(const input of fields){
+    const id=input.dataset.inventory;
+    const sync=()=>{
+      for(const field of fields) if(field!==input&&field.dataset.inventory===id) field.value=input.value;
+      refresh();
+    };
+    input.addEventListener("input",()=>{
+      state.confirmed.delete(id);
+      state.drafts.set(id,input.value);
+      sync();
+    });
+    input.addEventListener("keydown",e=>{
+      if(e.isComposing||e.repeat) return;
+      if(e.key==="Escape"){
+        state.drafts.delete(id); state.confirmed.delete(id);
+        input.value=inventoryDisplay(assetById(id));
+        sync();
+        return;
+      }
+      if(e.key!=="Enter") return;
+      e.preventDefault();
+      if(!state.drafts.has(id)) state.drafts.set(id,null);
+      state.confirmed.add(id);
+      sync();
+      if(input.getAttribute("aria-invalid")==="true") return;
+      const visible=visibleInventoryInputs(), next=visible[visible.indexOf(input)+1];
+      if(next) focusInventory(next.dataset.inventory);
+      else input.blur();
+    });
+  }
+  if(state.drafts.size) refresh();
+}
+
+// 金额盘点取重放产生的实际差额。旧相对调整没有可据以推断的确认值。
+function inventoryRecords(month){
+  const records=month.flows.filter(f=>f.kind==="valuation").map(f=>({
+    id:f.id,date:f.date,assetId:f.toAssetId,delta:f.amount,target:f.targetValue,
+    before:f.targetValue==null?null:f.targetValue-f.amount,relative:f.targetValue==null
+  }));
+  for(const row of month.balance) for(const check of row.priceChecks||[]){
+    records.push({id:check.id,date:check.date,assetId:row.id,before:check.before,
+      target:check.price,delta:check.price-check.before,stock:true});
+  }
+  return records.sort((a,b)=>a.date.localeCompare(b.date));
+}
+function reviseInventory(record,value,date){
+  const month=ledger.months[activeMonth], row=assetById(record.assetId);
+  const remove=value==null;
+  if(record.stock){
+    const checks=row.priceChecks, index=checks.findIndex(c=>c.id===record.id);
+    const check=checks[index], next=checks[index+1];
+    if(!check) throw new Error("找不到原单价盘点");
+    // 后续手动确认接续前值。重新配置报价后，旧记录不再控制当前单价。
+    if(next?.priorManual){
+      next.before=remove?check.before:value;
+      if(remove){ next.priorManual=check.priorManual; next.priorStatus=check.priorStatus; }
+    }else if(!next&&row.manualPriceAt===activeMonth){
+      row.price=remove?check.before:value;
+      if(remove){
+        row.priceStatus=check.priorStatus;
+        row.manualPriceAt=check.priorManual?activeMonth:null;
+      }
+    }
+    if(remove) checks.splice(index,1); else check.price=value;
+    if(!checks.length) delete row.priceChecks;
+    return;
+  }
+  const index=month.flows.findIndex(f=>f.kind==="valuation"&&f.id===record.id&&f.toAssetId===row.id);
+  if(index<0) throw new Error("找不到原盘点");
+  const flow=month.flows[index];
+  if(remove) month.flows.splice(index,1);
+  else{
+    flow.date=date;
+    if(flow.targetValue==null) flow.amount=value;
+    else if(value!==flow.targetValue){
+      flow.directEdit=value!==record.before;
+      flow.targetValue=value;
+    }
+  }
+  if(valuationPolicy(row)?.trackFreshness&&!record.relative){
+    row.manualPriceAt=month.flows.some(f=>f.toAssetId===row.id&&f.targetValue!=null)?activeMonth:null;
+  }
+}
+function renderInventoryHistory(records){
+  if(!records.length) return "";
+  return `<details id="inventoryHistory" ${inventoryEditor.expanded?"open":""}>
+    <summary>盘点记录 · ${records.length} 笔</summary>
+    ${records.map((r,i)=>{
+      const row=assetById(r.assetId);
+      const kind=r.stock?"单价":r.relative?"旧相对调整":"余额";
+      const editing=inventoryEditor.correction?.id===r.id&&inventoryEditor.correction.assetId===r.assetId;
+      const draft=inventoryEditor.correction;
+      return `<article class="check-row" data-check="${i}">
+        <div><strong>${escapeHTML(assetLabel(row.id))}</strong> · ${escapeHTML(row.currency)}
+          <div class="mut">${escapeHTML(r.date)} · ${kind}</div></div>
+        <div><span>盘点前推算</span>${r.relative?"—":fmtFull(r.before)}</div>
+        <div><span>确认值</span>${r.relative?"未记录":fmtFull(r.target)}</div>
+        <div><span>调整差额</span>${r.delta>0?"+":""}${fmtFull(r.delta)}</div>
+        <div class="check-actions"><button class="mini" data-correct>修正</button>
+          <button class="mini danger" data-undo>${r.relative?"撤销调整":"取消盘点"}</button></div>
+        ${editing?`<form class="check-form">
+          ${r.stock?"":`<label>日期 <input type="date" name="date" value="${escapeAttr(draft.date)}" required></label>`}
+          <label>${r.relative?"调整差额":"确认值"} <input name="value" inputmode="decimal" value="${escapeAttr(draft.value)}" required></label>
+          <button class="mini primary">保存</button><button type="button" class="mini" data-abort>放弃</button>
+        </form>`:""}
+      </article>`;
+    }).join("")}
+  </details>`;
+}
+function bindInventoryHistory(records){
+  const details=$("inventoryHistory");
+  if(!details) return;
+  const state=inventoryEditor;
+  details.addEventListener("toggle",()=>{ if(details.isConnected) state.expanded=details.open; });
+  for(const item of details.querySelectorAll("[data-check]")){
+    const record=records[+item.dataset.check];
+    item.querySelector("[data-correct]").onclick=()=>{
+      state.expanded=true;
+      state.correction={...record,value:String(record.target??record.delta)};
+      renderMonthPanel();
+      $("inventoryHistory").querySelector('[name="value"]').select();
+    };
+    const apply=async(value,date)=>{
+      state.expanded=true;
+      if(await transact(value==null?"撤销盘点":"修正盘点",()=>reviseInventory(record,value,date),{render:false})){
+        state.correction=null;
+      }
+      renderMonthTabs(); renderMonthPanel(); renderTrend();
+    };
+    item.querySelector("[data-undo]").onclick=()=>{
+      if(confirm(`撤销 ${record.date}「${assetLabel(record.assetId)}」的这笔记录？将重新计算本月及后续月份。`)) apply(null);
+    };
+    const form=item.querySelector("form");
+    if(!form) continue;
+    const draft=state.correction;
+    form.oninput=()=>{
+      draft.value=form.elements.value.value;
+      draft.date=form.elements.date?.value??record.date;
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(!isValidDateKey(draft.date,activeMonth)){ alert("日期必须在本月内"); return; }
+      try{ apply(parseInventoryValue(assetById(record.assetId),draft.value,record.relative),draft.date); }
+      catch(error){ alert(error.message); }
+    };
+    form.querySelector("[data-abort]").onclick=()=>{ state.correction=null; renderMonthPanel(); };
+  }
+}
+
 function openAssetDialog(editIdx){
   const m = ledger.months[activeMonth];
   refreshAssetSuggestions();
   const editing = editIdx!=null;
   const r = editing ? m.balance[editIdx] : {cls:"stock",currency:"CNY",auto:false};
   const dlg = $("assetDialog");
-  $("assetDlgTitle").textContent = editing ? "编辑资产详情" : "添加资产";
+  $("assetDlgTitle").textContent = editing ? "资产设置" : "添加资产";
   $("adCls").value = r.cls||"stock";
   $("adGroup").value = r.group||"";
   $("adName").value = r.name||"";
@@ -496,50 +821,44 @@ function openAssetDialog(editIdx){
   $("adValue").value = r.value!=null?r.value:"";
   $("adCurrency").value = r.currency||"CNY";
   $("adAuto").checked = !!r.auto;
-  $("adMarket").value = r.market||"";
+  $("adMarket").value = r.market||"cn";
   $("adSymbol").value = r.symbol||"";
-  dlg.dataset.edit = editing ? editIdx : "";
+  dlg.dataset.edit = editing ? String(editIdx) : "";
   assetDialogLedger=ledger;
-  $("adConfirmValue").checked=false;
   dlg.dataset.assetId=editing?r.id:"";
-  dlg.dataset.originalValue=String(r.cls==="stock"?r.price??"":r.value??"");
   dlg.dataset.month=activeMonth;
-  delete dlg.dataset.priceOnly;
   applyAssetFields();
   dlg.hidden=false;
+  dlg.querySelector(".modal-box").scrollTop=0;
 }
-function openPriceEditor(editIdx){
-  openAssetDialog(editIdx);
-  const dlg=$("assetDialog"), row=ledger.months[activeMonth]?.balance?.[editIdx];
-  if(!row) return;
-  dlg.dataset.priceOnly="1";
-  $("assetDlgTitle").textContent=row.cls==="stock"?"修改价格":"修改估值";
-  applyAssetFields();
-  const input=$(row.cls==="stock"?"adPrice":"adValue");
-  requestAnimationFrame(()=>{ input?.focus(); input?.select(); });
+for(const [id,kind] of [["adBuy","buy"],["adSell","sell"]]){
+  $(id).addEventListener("click",()=>{
+    const dlg=$("assetDialog");
+    dlg.hidden=true;
+    if(ledger!==assetDialogLedger||activeMonth!==dlg.dataset.month){ alert("账本或月份已变化，请重新添加资产"); return; }
+    openFlowDialog(null,kind);
+  });
 }
 // 根据大类显示/隐藏字段
 function applyAssetFields(){
   const cls = ASSET_CLASSES[$("adCls").value];
   const show=(id,on)=>{ $(id).style.display = on?"":"none"; };
+  const editing=!!$("assetDialog").dataset.edit;
+  const canTrade=["stock","fund","fixed"].includes($("adCls").value);
+  show("adEntry",!editing&&canTrade);
+  show("adSell",cls.hasQty);
+  $("btnAssetOk").textContent=editing?"保存设置":"记入期初";
   show("f-account", cls.hasAccount);
-  show("f-qty", cls.hasQty);
-  show("f-price", cls.hasQty);      // 股票用 数量+价格
-  show("f-value", !cls.hasQty);     // 其它用 直接金额
+  show("f-qty", !editing&&cls.hasQty);
+  show("f-price", !editing&&cls.hasQty);      // 股票用 数量+价格
+  show("f-value", !editing&&!cls.hasQty);     // 其它用 直接金额
   show("f-auto", cls.hasAuto);
   const autoOn = cls.hasAuto && $("adAuto").checked;
   show("f-market", autoOn);
   show("f-symbol", autoOn);
   $("f-value").querySelector("span").textContent = ($("adCls").value==="liability"||$("adCls").value==="fixed")
     ? "金额/价值(原币)" : "金额(原币)";
-  const editing=!!$("assetDialog").dataset.edit;
-  const priceOnly=$("assetDialog").dataset.priceOnly==="1";
-  show("f-confirm-value",editing);
-  ["adCls","adName","adAccount","adCurrency","adQty"].forEach(id=>$(id).disabled=editing);
-  $("adGroup").disabled=priceOnly;
-  $("adAuto").disabled=priceOnly||!cls.hasAuto;
-  $("adMarket").disabled=priceOnly||!autoOn;
-  $("adSymbol").disabled=priceOnly||!autoOn;
+  ["adCls","adName","adAccount","adCurrency"].forEach(id=>$(id).disabled=editing);
 }
 $("adCls").addEventListener("change",applyAssetFields);
 $("adAuto").addEventListener("change",applyAssetFields);
@@ -553,30 +872,17 @@ $("btnAssetOk").addEventListener("click",async()=>{
     const row=m.balance.find(r=>r.id===dialog.dataset.assetId);
     if(!row) return;
     const isStock=row.cls==="stock";
-    const rawValue=isStock?$("adPrice").value:$("adValue").value;
-    const confirmValue=$("adConfirmValue").checked||dialog.dataset.priceOnly==="1";
-    const nextPrice=rawValue!==dialog.dataset.originalValue||confirmValue?Number(rawValue):Number(isStock?row.price:row.value);
-    if(!Number.isFinite(nextPrice)||nextPrice<0&&row.cls!=="cash"){ alert("请输入有效价格或余额"); return; }
     if(isStock&&$("adAuto").checked&&!textValue($("adSymbol").value,30)){ alert("开启自动更新时必须填写股票代码"); return; }
     const ok=await transact(`更新资产：${row.name||"未命名资产"}`,()=>{
       row.group=textValue($("adGroup").value,80)||"未分组";
-      const priceChanged=isStock ? nextPrice!==Number(row.price||0) : nextPrice!==Number(row.value||0);
       if(isStock){
-        const quoteChanged=row.auto!==$("adAuto").checked||row.market!==textValue($("adMarket").value,16)||row.symbol!==textValue($("adSymbol").value,30);
-        row.price=nextPrice;
-        row.auto=$("adAuto").checked;
-        if(row.auto){ row.market=textValue($("adMarket").value,16); row.symbol=textValue($("adSymbol").value,30); }
-        else { row.priceStatus=null; row.market=""; row.symbol=""; }
-        if(quoteChanged){ delete row.priceAt; delete row.priceCheckedOn; delete row.manualPriceAt; row.priceStatus=row.auto?"pending":null; }
-        if(priceChanged||confirmValue){ row.manualPriceAt=activeMonth; if(row.auto) row.priceStatus="manual"; }
-      }else{
-        const adjustment=nextPrice-Number(row.value||0);
-        if(supportsManualValuationFlow(row)&&(priceChanged||confirmValue)){
-          const rec={id:uid("f"),kind:"valuation",date:manualValuationDate(activeMonth),toAssetId:row.id,
-            amount:adjustment,targetValue:nextPrice,currency:row.currency||"CNY",note:"手工盘点"};
-          m.flows.push(rec);
+        const auto=$("adAuto").checked;
+        const market=auto?textValue($("adMarket").value,16):"";
+        const symbol=auto?textValue($("adSymbol").value,30):"";
+        if(!!row.auto!==auto||auto&&(row.market!==market||row.symbol!==symbol)){
+          Object.assign(row,{auto,market,symbol,priceStatus:auto?"pending":null});
+          delete row.priceAt; delete row.priceCheckedOn; delete row.manualPriceAt;
         }
-        if((priceChanged||confirmValue)&&valuationPolicy(row)?.trackFreshness) row.manualPriceAt=activeMonth;
       }
     });
     if(ok){ $("assetDialog").hidden=true; requestNeededQuotes(activeMonth); }

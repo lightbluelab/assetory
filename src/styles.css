@@ -37,10 +37,6 @@ button.danger:hover{border-color:var(--red);color:var(--red);background:rgba(166
 .ledger-switch:hover{background:transparent;color:var(--accent)}
 .ledger-item .ledger-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ledger-item .ledger-state{font-size:11px;color:var(--muted);white-space:nowrap}
-.badge.price-status-btn{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;margin-left:3px;padding:0;border-radius:50%;background:transparent;font:inherit;line-height:1;vertical-align:middle}
-.badge.price-status-btn:hover{background:rgba(184,146,63,.12);filter:none}
-.badge.price-status-btn.warn:hover{border-color:var(--amber);color:var(--amber)}
-.badge.price-status-btn.manual:hover{border-color:var(--amber);color:var(--amber)}
 main{padding:20px;max-width:1180px;margin:0 auto}
 h2{margin:4px 0 14px;font-size:20px;font-family:var(--serif);font-weight:600;letter-spacing:.3px}
 h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
@@ -211,6 +207,34 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .modal[hidden]{display:none}
 .modal-box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;width:420px;max-width:92vw;box-shadow:0 8px 40px rgba(51,40,20,.2)}
 #flowDialog .modal-box{width:560px}
+#assetDialog .modal-box,#flowDialog .modal-box{max-height:94dvh;overflow:auto}
+.trade-entry,.inventory-help,.check-actions,.check-form{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.trade-entry button{flex:1}
+#adEntry{border-bottom:1px solid var(--line)}
+.entry-hint,.inventory-help{background:var(--panel2);border-radius:8px;padding:9px 12px;font-size:13px}
+.inventory-help{margin-top:10px}
+.inventory-help span{font-size:12px}
+#inventoryStatus{margin-left:auto;font-weight:600;color:var(--accent)}
+.balance.editing :is(td,th):nth-child(5){width:19%}
+.inventory-input{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--muted)}
+.inventory-input span{white-space:nowrap}
+.inventory-input input{text-align:right;width:100%;min-width:0;background:var(--panel);padding:6px}
+.inventory-input input.pending{background:#eef4e9;border-color:#82a38b}
+.inventory-input input[aria-invalid=true]{background:#fff1ed;border-color:var(--red)}
+#inventoryHistory{border-block:1px solid var(--line);margin:14px 0;font-size:13px}
+#inventoryHistory summary{font-weight:600;cursor:pointer;padding:10px 0;color:var(--accent)}
+.check-row{display:grid;grid-template-columns:2fr repeat(3,1fr) auto;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.check-row span{display:block;color:var(--muted);font-size:12px}
+.check-form{grid-column:1/-1;background:var(--panel2);border-radius:6px;padding:10px}
+.check-form input{background:var(--panel);max-width:48vw}
+@media(max-width:720px){
+  .check-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .check-row>div:first-child,.check-actions{grid-column:1/-1}
+  .check-actions{justify-content:flex-end}
+  .balance-mobile .inventory-input{margin-top:8px}
+  .inventory-input input,.check-form input{font-size:16px}
+  .check-actions button{min-height:36px}
+}
 .fld{display:block;margin:14px 0}
 .fld[hidden]{display:none}
 .fld input{width:100%;margin-top:6px}
@@ -244,7 +268,9 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
 .badge.warn{color:var(--amber);border:1px solid var(--amber)}
 .badge.opened{color:var(--accent);border:1px solid var(--accent)}
 .badge.manual{color:var(--amber);border:1px solid var(--amber);font-style:normal}
-.badge.manual-ok{color:var(--amber);border:1px solid var(--amber);font-style:normal}
+.badge.price-status{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border-radius:50%;vertical-align:middle;font-size:12px;line-height:1;font-weight:600;cursor:default}
+.price-status.manual-ok{color:var(--accent);border:1px solid currentColor;font-size:11px}
+.price-status.warn{color:#986018;border-color:currentColor}
 .badge.closed{color:var(--muted);border:1px solid var(--muted)}
 .badge.short{color:var(--red);border:1px solid var(--red)}
 .fxbar{margin:14px 0;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);

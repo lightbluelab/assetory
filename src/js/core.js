@@ -84,6 +84,10 @@ function normalizeLedger(data){
     [...(Array.isArray(month.opening)?month.opening:[]),...(Array.isArray(month.balance)?month.balance:[])].forEach(row=>{
       ["id","cls","name","group","account","currency","market","symbol","priceStatus","priceAt","manualPriceAt"].forEach(field=>{ if(row[field]!=null) row[field]=normalizeText(row[field]); });
       ["qty","price","value","costBasisCNY"].forEach(field=>{ if(row[field]!=null) row[field]=Number(row[field]); });
+      if(Array.isArray(row.priceChecks)) for(const check of row.priceChecks){
+        for(const field of ["id","date","priorStatus"]) if(check[field]!=null) check[field]=normalizeText(check[field]);
+        for(const field of ["before","price"]) if(check[field]!=null) check[field]=Number(check[field]);
+      }
     });
     (Array.isArray(month.flows)?month.flows:[]).forEach(flow=>{
       ["id","kind","date","fromAssetId","toAssetId","fromText","toText","note","subcat","currency","toCurrency","holdingCurrency"].forEach(field=>{ if(flow[field]!=null) flow[field]=normalizeText(flow[field]); });
@@ -132,6 +136,16 @@ function validateLedger(data){
       ids.add(row.id);
       if(!ASSET_CLASSES[row.cls]) throw new Error(`${key} 存在未知资产类型：${row.cls}`);
       requireFields(row,row.cls==="stock"?["qty","price"]:["value"],`${key} 的资产「${row.name||row.id}」`);
+      if(hasOwn(row,"priceChecks")){
+        const seen=new Set();
+        if(row.cls!=="stock"||!Array.isArray(row.priceChecks)) throw new Error(key+" 的单价盘点记录无效");
+        for(const check of row.priceChecks){
+          if(!check?.id||typeof check.id!=="string"||seen.has(check.id)||!isValidDateKey(check.date,key)||
+            !Number.isFinite(check.before)||!Number.isFinite(check.price)||check.price<0||typeof check.priorManual!=="boolean"||
+            check.priorStatus!=null&&typeof check.priorStatus!=="string") throw new Error(key+" 的单价盘点记录无效");
+          seen.add(check.id);
+        }
+      }
       if(!["cash","liability"].includes(row.cls)) requireFields(row,["costBasisCNY"],`${key} 的资产「${row.name||row.id}」`);
       ["qty","price","value","costBasisCNY"].forEach(field=>{ if(row[field]!=null&&!Number.isFinite(row[field])) throw new Error(`${key} 的资产「${row.name||row.id}」存在无效 ${field}`); });
     });
@@ -164,6 +178,8 @@ function validateLedger(data){
         if(!endpointMatches(type[side],row)) throw new Error(`${key} 的${type.name}流水${side==="from"?"来源":"去向"}资产类别无效`);
       });
       ["qty","price","toAmount","holdingAmount","fxRate","costAddedCNY","costReductionCNY","realizedPnlCNY"].forEach(field=>{ if(flow[field]!=null&&!Number.isFinite(flow[field])) throw new Error(`${key} 存在无效流水数值 ${field}`); });
+      if(hasOwn(flow,"directEdit")&&(typeof flow.directEdit!=="boolean"||!hasOwn(flow,"targetValue")))
+        throw new Error(`${key} 的盘点手动修改标记无效`);
       if(hasOwn(flow,"targetValue")){
         const target=month.balance.find(row=>row.id===flow.toAssetId);
         if(flow.kind!=="valuation"||!valuationPolicy(target)?.record||!Number.isFinite(flow.targetValue)||flow.targetValue<0&&target.cls!=="cash"||flow.currency!==target.currency)
@@ -280,6 +296,8 @@ function markMonthChanged(key,label,details=[]){
   month.updatedAt=new Date().toISOString();
   appendMonthChange(month,label,details);
 }
+// 行内草稿只属于当前账本和月份，不写入 JSON。失败回滚会替换账本对象。
+let inventoryEditor=null;
 let transactionInProgress=null;
 async function waitForTransaction(){ while(transactionInProgress) await transactionInProgress; }
 async function transact(label,mutator,{render=true,forcePersist=false}={}){
@@ -297,6 +315,7 @@ async function transact(label,mutator,{render=true,forcePersist=false}={}){
     if(forcePersist||JSON.stringify(snapshot)!==JSON.stringify(ledger)) await persist();
     saved=true;
   }catch(error){
+    if(inventoryEditor?.account===ledger) inventoryEditor.account=snapshot;
     ledger=snapshot; fallbackDirty=dirty; encryptionKey=previousKey; encryptionMeta=previousMeta;
     console.error(label,error);
     alert(`${label}失败：${error.message||"数据未保存"}。本次修改已回滚。`);

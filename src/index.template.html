@@ -118,6 +118,12 @@
 <div id="assetDialog" class="modal" hidden>
   <div class="modal-box">
     <h3 id="assetDlgTitle">添加资产</h3>
+    <div id="adEntry">
+      <div class="trade-entry">
+        <button id="adBuy">买入建仓</button><button id="adSell">卖出开空</button>
+      </div>
+      <p class="mut">本月交易请选上方入口，保存流水后同步更新现金和持仓。已有资产、现金或负债请填写下方期初。</p>
+    </div>
     <label class="fld">资产大类
       <select id="adCls">
         <option value="stock">股票</option>
@@ -146,7 +152,6 @@
       <label class="fld" id="f-price">价格(原币) <input id="adPrice" type="number" step="any" /></label>
     </div>
     <label class="fld" id="f-value"><span>金额(原币)</span> <input id="adValue" type="number" step="any" /></label>
-    <label class="fld inline" id="f-confirm-value" style="display:none"><input id="adConfirmValue" type="checkbox" /> 确认当前价格或余额（即使数值不变）</label>
     <label class="fld inline" id="f-auto"><input id="adAuto" type="checkbox" /> 自动更新价格（月末收盘价）</label>
     <div class="grid2">
       <label class="fld" id="f-market">市场
@@ -213,6 +218,7 @@
       <label class="fld"><span id="fdFromLabel">流出方</span> <span id="fd-from-wrap"></span></label>
       <label class="fld"><span id="fdToLabel">流入方</span> <span id="fd-to-wrap"></span></label>
     </div>
+    <p class="entry-hint" id="fdInventoryHint" role="status" hidden></p>
     <label class="fld inline" id="fd-liquidate" hidden><input id="fdLiquidate" type="checkbox" /> <span id="fdLiqLabel">清仓（全部卖出当前持仓）</span></label>
     <label class="fld" id="fd-amount"><span id="fdAmountLabel">金额</span> <input id="fdAmount" type="text" inputmode="decimal" placeholder="支持 1000+200*3" /></label>
     <div class="grid2" id="fd-repay" style="display:none">
@@ -223,6 +229,7 @@
       <label class="fld">数量 <span class="mut">(填写正数；反向建仓需拆成两笔)</span><input id="fdQty" type="number" step="any" /></label>
       <label class="fld">价格 <input id="fdPrice" type="number" step="any" /></label>
     </div>
+    <label class="fld" id="fd-received" hidden><span id="fdReceivedLabel">到账金额</span><input id="fdReceived" inputmode="decimal" placeholder="输入到账金额，或在下方填写汇率" /></label>
     <label class="fld" id="fd-fx" hidden><span id="fdFxLabel">换汇汇率</span><input id="fdFxRate" type="number" step="any" /></label>
     <div id="fd-newinv" class="newinv-box">
       <div class="mut" style="margin-bottom:8px">新建资产（将写入资产负债表）</div>
