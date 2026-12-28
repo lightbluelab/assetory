@@ -1,4 +1,4 @@
-const CACHE_NAME = "assetory-pwa-v68";
+const CACHE_NAME = "assetory-pwa-v69";
 const APP_SHELL = [
   "./",
   "./index.html",

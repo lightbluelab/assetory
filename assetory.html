@@ -1244,7 +1244,7 @@ function unconfirmedCurrenciesForRate(rates,c){
 }
 function monthTotals(mKey){
   const m = ledger.months[mKey];
-  return m?balanceTotals(m.balance,m.fxRates):{net:0,assets:0,liab:0,investments:0,cash:0};
+  return balanceTotals(m?.balance,m?.fxRates);
 }
 function monthKeys(){ return Object.keys(ledger?.months||{}).sort(); }
 function previousMonthKey(mKey){
@@ -2533,21 +2533,30 @@ function contributionGroup(row){
 function contributionLabel(name){
   return name.startsWith("资产·")?name.slice(3):name;
 }
+function balanceBucket(row,value){
+  return value>=0?"asset":row.cls==="stock"?"short":"debt";
+}
 function balanceTotals(balance,fxRates){
-  let net=0, assets=0, liab=0, investments=0, cash=0;
-  (balance||[]).forEach(row=>{
+  let net=0, assets=0, liab=0, investments=0, cash=0, positiveAssets=0, longInvestments=0;
+  for(const row of balance||[]){
     const sign=ASSET_CLASSES[row.cls]?.sign||1;
     const rate=Number(fxRates?.[row.currency||"CNY"]||1);
     const value=rowNative(row)*rate*sign;
     net+=value;
     if(row.cls==="cash") cash+=value;
-    if(value<0) liab+=value;
-    else {
-      assets+=value;
-      if(row.cls==="stock"||row.cls==="fund") investments+=value;
+    const bucket=balanceBucket(row,value);
+    if(bucket==="debt"){
+      liab+=value;
+      continue;
     }
-  });
-  return {net,assets,liab,investments,cash};
+    assets+=value;
+    if(bucket==="asset") positiveAssets+=value;
+    if(row.cls==="stock"||row.cls==="fund"){
+      investments+=value;
+      if(bucket==="asset") longInvestments+=value;
+    }
+  }
+  return {net,assets,liab,investments,cash,positiveAssets,longInvestments};
 }
 // 期初是账本的显式数据，不再从期末反向猜测。快照只保存会变化的数值字段，
 // 展示和汇总所需的分组、币种等元数据从当月资产行合并。
@@ -2904,7 +2913,7 @@ function renderTrendSummary(base,last){
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
     ${changeCard("净资产", last.net, base.net)}
     ${changeCard("总资产", last.assets, base.assets)}
-    ${changeCard("投资资产", last.investments, base.investments)}
+    ${changeCard("投资净市值", last.investments, base.investments)}
     ${changeCard("可用现金流", last.cash, base.cash)}
   </div>`;
 }
@@ -3197,12 +3206,14 @@ function distributionMonths(keys,investment){
       estimated ||= unconfirmedCurrenciesForRate(ledger.months[key].fxRates,row.currency||"CNY");
       const target=value>0?positive:negative;
       let name;
-      if(value<0) name=row.cls==="liability"?"负债":row.cls==="stock"?"股票空头":"其他负余额";
+      if(value<0) name=balanceBucket(row,value)==="short"?"股票空头":row.cls==="liability"?"负债":"其他负余额";
       else if(investment) name=row.group||"未分组";
       else name=holding?"投资":row.cls==="liability"?"其他资产":ASSET_CLASSES[row.cls].name;
       target.set(name,(target.get(name)||0)+value);
     }
-    return {key,positive,negative,estimated,total:investment?totals.investments:totals.assets,
+    // 柱高和占比分母都用正余额；净额单独展示，避免多空抵消隐藏持仓。
+    return {key,positive,negative,estimated,total:investment?totals.longInvestments:totals.positiveAssets,
+      netTotal:investment?totals.investments:totals.assets,
       net:totals.net,gap:index>0&&previousMonthKey(key)!==keys[index-1]};
   });
 }
@@ -3321,9 +3332,10 @@ function distributionBreakdown(m,series,index,investment,netLine){
   }
   const positive=series.filter(s=>!s.negative).map(item).join("");
   const negative=series.filter(s=>s.negative).map(item).join("");
-  const total=row(investment?"投资多头合计":"总资产",m.total,true,"dist-total");
+  const total=row(investment?"投资多头合计":"正资产合计",m.total,true,"dist-total");
+  const netTotal=m.negative.has("股票空头")?row(investment?"投资净市值":"总资产（含空头）",m.netTotal,false,"dist-total"):"";
   const net=netLine?row('<i class="dist-line"></i>月末净资产',m.net,false,"dist-total"):"";
-  return `<div class="dist-row dist-heading"><span>${m.estimated?"汇率暂估":"分组"}</span><span>金额（千元）</span><span>占比</span></div>${positive}${total}${negative}${net}`;
+  return `<div class="dist-row dist-heading"><span>${m.estimated?"汇率暂估":"分组"}</span><span>金额（千元）</span><span>占比</span></div>${positive}${total}${negative}${netTotal}${net}`;
 }
 
 let distributionObserver;
@@ -3337,7 +3349,7 @@ function renderDistribution(keys){
     return;
   }
   const gaps=months.some(m=>m.gap)?" · 虚线表示缺月":"";
-  const base=investment?"投资多头":"总资产";
+  const base=investment?"投资多头合计":"正资产合计";
   const caption=share?`以${base}为 100%${series.some(s=>s.negative)?"，负值向下显示":""}`:"月末金额（K = 千元）";
   chart.innerHTML=`<div class="distribution-layout">
     <div class="dist-figure">
@@ -3590,19 +3602,24 @@ window.addEventListener("resize",()=>{
   $("monthPanel").querySelectorAll("table.balance,table.flow").forEach(syncTableColumnSpan);
 });
 
-function balanceShare(value,totals){
-  const base=value<0?totals.liab:totals.assets;
-  return (base?Math.abs(value/base*100):0).toFixed(1)+"%";
+function bucketShare(value,totals,bucket){
+  const base=bucket==="debt"?totals.liab:totals.positiveAssets;
+  return base?(value/base*100).toFixed(1)+"%":value?"—":"0.0%";
+}
+function balanceShare(row,value,totals){
+  return bucketShare(value,totals,balanceBucket(row,value));
 }
 function balanceSubtotal(items,totals,rowPnl,values){
-  let assets=0,debts=0,profit=0;
+  const sums={asset:0,short:0,debt:0};
+  let profit=0;
   for(const {r} of items){
     const value=values.get(r.id);
-    if(value>=0) assets+=value; else debts+=value;
+    sums[balanceBucket(r,value)]+=value;
     profit+=rowPnl[r.id]||0;
   }
-  const share=assets&&debts?`资 ${balanceShare(assets,totals)} · 债 ${balanceShare(debts,totals)}`:balanceShare(assets||debts,totals);
-  return {sum:assets+debts,profit,share};
+  const parts=[["asset","资"],["short","空"],["debt","债"]].filter(([key])=>sums[key]);
+  const share=parts.map(([key,label])=>`${parts.length>1?label+" ":""}${bucketShare(sums[key],totals,key)}`).join(" · ")||"0.0%";
+  return {sum:sums.asset+sums.short+sums.debt,profit,share};
 }
 
 function manuallyAdjustedIds(month){
@@ -3713,7 +3730,7 @@ function renderMonthPanel(){
           <td class="num">${cls&&cls.hasQty?qtyBadge+fmtQuantity(r.qty):"-"}</td>
           <td class="num">${balanceEditMode?inventoryInput(r):priceCell}${priceStatusBadge(r,adjustedIds)}</td>
           <td class="num ${cny<0?"neg":""}"><span data-total>${fmtMoney(cny)}</span></td>
-          <td class="num mut" data-share>${balanceShare(cny,t)}</td>
+          <td class="num mut" data-share>${balanceShare(r,cny,t)}</td>
           <td class="num" data-pnl>${pnlCell(pnl,r.id)}</td>
           <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="资产设置" aria-label="资产设置">⚙</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
         </tr>`;
@@ -3731,7 +3748,7 @@ function renderMonthPanel(){
       const price=cls.hasQty?`${fmtQuantity(r.qty)} × ${fmtPrice(r.price)} ${escapeHTML(r.currency||"CNY")}`:moneyCell(rowNative(r),r.currency||"CNY");
       const autoBtn=(cls.hasAuto&&r.auto)?`<button class="mini icon-btn" data-price="${idx}" title="更新股价">↻</button>`:"";
       return `<article class="mobile-asset" data-balance-row="${idx}"><div class="mobile-title"><span>${escapeHTML(r.name||"-")} ${positionBadge(r)}</span><span data-total class="${cny<0?"neg":""}">${fmtMoney(cny)}</span></div>
-        <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占<span data-share>${balanceShare(cny,t)}</span></span></div>
+        <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占<span data-share>${balanceShare(r,cny,t)}</span></span></div>
         <div class="mobile-values"><span>${balanceEditMode?(cls.hasQty?fmtQuantity(r.qty)+" 股":"原币余额"):price}${priceStatusBadge(r,adjustedIds)}</span><span>本月盈亏 <span data-pnl>${pnlCell(pnl,r.id)}</span></span></div>
         ${inventoryInput(r)}<div class="mobile-ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="资产设置" aria-label="资产设置">⚙</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产">×</button></div></article>`;
     }).join("");
@@ -3801,11 +3818,11 @@ function renderMonthPanel(){
     const totals=balanceTotals(preview.balance,preview.fxRates);
     const values=new Map(preview.balance.map(r=>[r.id,rowCNY(r)]));
     el.querySelectorAll("[data-balance-row]").forEach(line=>{
-      const id=m.balance[+line.dataset.balanceRow].id, value=values.get(id);
+      const row=m.balance[+line.dataset.balanceRow], {id}=row, value=values.get(id);
       const total=line.querySelector("[data-total]");
       total.textContent=fmtMoney(value);
       (total.closest("td")||total).classList.toggle("neg",value<0);
-      line.querySelector("[data-share]").textContent=balanceShare(value,totals);
+      line.querySelector("[data-share]").textContent=balanceShare(row,value,totals);
       line.querySelector("[data-pnl]").innerHTML=pnlCell(pnl.rowPnl[id],id);
     });
     el.querySelectorAll(".balance .subtotal").forEach((line,i)=>{
@@ -4379,7 +4396,7 @@ function showInstallGuide(){
 function initPWA(){
   if(isMobileDevice()&&!window.matchMedia("(display-mode: standalone)").matches) $("btnInstallApp").hidden=false;
   if(location.protocol!=="https:"||!window.isSecureContext||!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("./service-worker.js?v=20261228-v44",{scope:"./"}).then(reg=>{
+  navigator.serviceWorker.register("./service-worker.js?v=20261228-v45",{scope:"./"}).then(reg=>{
     reg.addEventListener("updatefound",()=>{
       const worker=reg.installing;
       if(!worker) return;

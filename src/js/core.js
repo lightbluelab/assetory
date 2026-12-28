@@ -494,7 +494,7 @@ function unconfirmedCurrenciesForRate(rates,c){
 }
 function monthTotals(mKey){
   const m = ledger.months[mKey];
-  return m?balanceTotals(m.balance,m.fxRates):{net:0,assets:0,liab:0,investments:0,cash:0};
+  return balanceTotals(m?.balance,m?.fxRates);
 }
 function monthKeys(){ return Object.keys(ledger?.months||{}).sort(); }
 function previousMonthKey(mKey){

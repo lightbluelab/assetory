@@ -52,9 +52,10 @@ checkTrends(()=>{
   assert.equal(monthTotals("2026-01").investments,0);
   const totals=balanceTotals([cash,{cls:"stock",qty:2,price:10,currency:"USD"},{cls:"stock",qty:-2,price:10,currency:"USD"},
     {cls:"fund",value:50},{cls:"fixed",value:1000},{cls:"liability",value:200}],{USD:7});
-  assert.deepEqual(totals,{investments:190,cash:100,assets:1290,liab:-340,net:950});
+  assert.deepEqual(totals,{investments:50,cash:100,assets:1150,liab:-200,net:950,positiveAssets:1290,longInvestments:190});
+  assert.equal(totals.assets+totals.liab,totals.net);
   renderTrendSummary(periodOpeningTotals("2026-01"),monthTotals("2026-01"));
-  assert.match($("trendSummary").innerHTML,/投资资产.*期初.*完整金额：0.*期末.*完整金额：0/s);
+  assert.match($("trendSummary").innerHTML,/投资净市值.*期初.*完整金额：0.*期末.*完整金额：0/s);
   assert.match($("trendSummary").innerHTML,/可用现金流.*完整金额：60.*期初.*完整金额：40.*期末.*完整金额：100/s);
   assert.doesNotMatch($("trendSummary").innerHTML,/金融资产|总负债|净现金流|窗口变化|窗口累计/);
   const year=new Date().getFullYear();
@@ -92,13 +93,19 @@ checkTrends(()=>{
   assert.deepEqual([...all[0].positive],[["投资",145],["固定资产",1000],["现金",100]]);
   assert.deepEqual([...all[0].negative],[["股票空头",-60],["其他负余额",-20],["负债",-1400]]);
   assert.equal(all[0].total,1245);
+  assert.equal(all[0].netTotal,1185);
+  assert.equal(monthTotals(keys[0]).liab,-1420);
   assert.equal(all[0].net,-235);
   assert.deepEqual([...inv[0].positive],[["中概股",120],["债券",25]]);
   assert.deepEqual([...inv[0].negative],[["股票空头",-60]]);
   assert.equal(inv[0].total,145);
+  assert.equal(inv[0].netTotal,85);
   assert.deepEqual([...inv[1].positive],[["美股",70]]);
   assert.deepEqual(inv.map(m=>m.gap),[false,true,false,false]);
   assert.equal(inv[2].total,0);
+  assert.equal(inv[2].netTotal,-5);
+  assert.equal(all[2].net,-5);
+  assert.equal(monthTotals(keys[2]).liab,0);
   assert.equal(inv[2].estimated,true);
   assert.equal(inv[2].negative.get("股票空头"),-5);
   assert.equal(inv[1].estimated,false);
@@ -116,8 +123,8 @@ checkTrends(()=>{
   assert.match(share.axis,/-150%/);
   for(const debt of classes.filter(s=>s.negative)) assert.ok(share.svg.includes(debt.color));
   const info=distributionBreakdown(all[0],classes,0,false,false);
-  assert.match(info,/总资产.*100\.0%.*负债.*-112\.4%.*股票空头.*-4\.8%.*其他负余额.*-1\.6%/s);
-  assert.match(distributionBreakdown(inv[0],groups,0,true,false),/股票空头.*-41\.4%/);
+  assert.match(info,/正资产合计.*100\.0%.*负债.*-112\.4%.*股票空头.*-4\.8%.*其他负余额.*-1\.6%.*总资产（含空头）/s);
+  assert.match(distributionBreakdown(inv[0],groups,0,true,false),/股票空头.*-41\.4%.*投资净市值/);
   const investment=distributionPlot(inv,groups,true,false,400);
   assert.match(investment.axis,/-50%/);
   assert.ok(investment.svg.includes(groups.find(s=>s.negative).color));
@@ -127,6 +134,7 @@ checkTrends(()=>{
   assert.doesNotMatch(noLong.svg,/NaN|Infinity/);
   const onlyShort=distributionPlot([inv[2]],distributionSeries([inv[2]],true),false,false,240);
   assert.doesNotMatch(onlyShort.svg,/NaN|Infinity/);
+  assert.ok(onlyShort.svg.includes(groups.find(s=>s.negative).color));
   assert.equal(JSON.stringify(ledger),before);
 });
 
@@ -140,10 +148,15 @@ checkTrends(()=>{
     months.forEach((m,i)=>{
       const totals=monthTotals(m.key);
       const sum=negative=>series.filter(s=>s.negative===negative).reduce((a,s)=>a+s.values[i],0);
-      near(sum(false),investment?totals.investments:totals.assets);
-      if(!investment){
-        near(sum(true),totals.liab);
+      near(sum(false),investment?totals.longInvestments:totals.positiveAssets);
+      const shorts=m.negative.get("股票空头")||0;
+      near(sum(false)+shorts,investment?totals.investments:totals.assets);
+      if(investment){
+        near(sum(false)+sum(true),totals.investments);
+      }else{
+        near(sum(true)-shorts,totals.liab);
         near(sum(false)+sum(true),m.net);
+        near(totals.assets+totals.liab,totals.net);
         near(m.net,totals.net);
       }
     });
@@ -1089,7 +1102,27 @@ await checkWorkflow(async()=>{
   assert.ok(await saveInventory());
   assert.equal(writes,1);
   assert.deepEqual(assetProfitAttribution(key,null).rowPnl,expected);
-  assert.equal(balanceShare(-308,monthTotals(key)),"100.0%");
+  const totals=monthTotals(key);
+  assert.equal(totals.liab,0);
+  assert.equal(totals.investments,-183);
+  assert.equal(balanceShare(by(key,"s"),-308,totals),"-66.2%");
+});
+
+await checkWorkflow(async()=>{
+  const long=row("long","stock",{qty:1,price:100});
+  const short=row("short","stock",{qty:-1,price:100});
+  const loan=row("loan","liability",{value:160});
+  const overdraft=cash(-40);
+  const totals=balanceTotals([long,short,loan,overdraft],{});
+  assert.deepEqual(totals,{net:-200,assets:0,liab:-200,investments:0,cash:-40,positiveAssets:100,longInvestments:100});
+  assert.equal(balanceShare(long,100,totals),"100.0%");
+  assert.equal(balanceShare(short,-100,totals),"-100.0%");
+  assert.equal(balanceShare(loan,-160,totals),"80.0%");
+  assert.equal(balanceShare(overdraft,-40,totals),"20.0%");
+  assert.equal(balanceShare(short,-100,balanceTotals([short],{})),"—");
+  const subtotal=balanceSubtotal([long,short,loan].map(r=>({r})),totals,{short:20},
+    new Map([["long",100],["short",-100],["loan",-160]]));
+  assert.deepEqual(subtotal,{sum:-160,profit:20,share:"资 100.0% · 空 -100.0% · 债 80.0%"});
 });
 
 await checkWorkflow(async()=>{

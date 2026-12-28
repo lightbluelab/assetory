@@ -167,19 +167,24 @@ window.addEventListener("resize",()=>{
   $("monthPanel").querySelectorAll("table.balance,table.flow").forEach(syncTableColumnSpan);
 });
 
-function balanceShare(value,totals){
-  const base=value<0?totals.liab:totals.assets;
-  return (base?Math.abs(value/base*100):0).toFixed(1)+"%";
+function bucketShare(value,totals,bucket){
+  const base=bucket==="debt"?totals.liab:totals.positiveAssets;
+  return base?(value/base*100).toFixed(1)+"%":value?"—":"0.0%";
+}
+function balanceShare(row,value,totals){
+  return bucketShare(value,totals,balanceBucket(row,value));
 }
 function balanceSubtotal(items,totals,rowPnl,values){
-  let assets=0,debts=0,profit=0;
+  const sums={asset:0,short:0,debt:0};
+  let profit=0;
   for(const {r} of items){
     const value=values.get(r.id);
-    if(value>=0) assets+=value; else debts+=value;
+    sums[balanceBucket(r,value)]+=value;
     profit+=rowPnl[r.id]||0;
   }
-  const share=assets&&debts?`资 ${balanceShare(assets,totals)} · 债 ${balanceShare(debts,totals)}`:balanceShare(assets||debts,totals);
-  return {sum:assets+debts,profit,share};
+  const parts=[["asset","资"],["short","空"],["debt","债"]].filter(([key])=>sums[key]);
+  const share=parts.map(([key,label])=>`${parts.length>1?label+" ":""}${bucketShare(sums[key],totals,key)}`).join(" · ")||"0.0%";
+  return {sum:sums.asset+sums.short+sums.debt,profit,share};
 }
 
 function manuallyAdjustedIds(month){
@@ -290,7 +295,7 @@ function renderMonthPanel(){
           <td class="num">${cls&&cls.hasQty?qtyBadge+fmtQuantity(r.qty):"-"}</td>
           <td class="num">${balanceEditMode?inventoryInput(r):priceCell}${priceStatusBadge(r,adjustedIds)}</td>
           <td class="num ${cny<0?"neg":""}"><span data-total>${fmtMoney(cny)}</span></td>
-          <td class="num mut" data-share>${balanceShare(cny,t)}</td>
+          <td class="num mut" data-share>${balanceShare(r,cny,t)}</td>
           <td class="num" data-pnl>${pnlCell(pnl,r.id)}</td>
           <td><div class="ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="资产设置" aria-label="资产设置">⚙</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产" aria-label="删除资产">×</button></div></td>
         </tr>`;
@@ -308,7 +313,7 @@ function renderMonthPanel(){
       const price=cls.hasQty?`${fmtQuantity(r.qty)} × ${fmtPrice(r.price)} ${escapeHTML(r.currency||"CNY")}`:moneyCell(rowNative(r),r.currency||"CNY");
       const autoBtn=(cls.hasAuto&&r.auto)?`<button class="mini icon-btn" data-price="${idx}" title="更新股价">↻</button>`:"";
       return `<article class="mobile-asset" data-balance-row="${idx}"><div class="mobile-title"><span>${escapeHTML(r.name||"-")} ${positionBadge(r)}</span><span data-total class="${cny<0?"neg":""}">${fmtMoney(cny)}</span></div>
-        <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占<span data-share>${balanceShare(cny,t)}</span></span></div>
+        <div class="mobile-meta"><span>${escapeHTML(cls.name)} · ${escapeHTML(r.account||r.currency||"-")}</span><span>占<span data-share>${balanceShare(r,cny,t)}</span></span></div>
         <div class="mobile-values"><span>${balanceEditMode?(cls.hasQty?fmtQuantity(r.qty)+" 股":"原币余额"):price}${priceStatusBadge(r,adjustedIds)}</span><span>本月盈亏 <span data-pnl>${pnlCell(pnl,r.id)}</span></span></div>
         ${inventoryInput(r)}<div class="mobile-ops">${autoBtn}<button class="mini icon-btn" data-edit="${idx}" title="资产设置" aria-label="资产设置">⚙</button><button class="mini danger icon-btn" data-del="${idx}" title="删除资产">×</button></div></article>`;
     }).join("");
@@ -378,11 +383,11 @@ function renderMonthPanel(){
     const totals=balanceTotals(preview.balance,preview.fxRates);
     const values=new Map(preview.balance.map(r=>[r.id,rowCNY(r)]));
     el.querySelectorAll("[data-balance-row]").forEach(line=>{
-      const id=m.balance[+line.dataset.balanceRow].id, value=values.get(id);
+      const row=m.balance[+line.dataset.balanceRow], {id}=row, value=values.get(id);
       const total=line.querySelector("[data-total]");
       total.textContent=fmtMoney(value);
       (total.closest("td")||total).classList.toggle("neg",value<0);
-      line.querySelector("[data-share]").textContent=balanceShare(value,totals);
+      line.querySelector("[data-share]").textContent=balanceShare(row,value,totals);
       line.querySelector("[data-pnl]").innerHTML=pnlCell(pnl.rowPnl[id],id);
     });
     el.querySelectorAll(".balance .subtotal").forEach((line,i)=>{

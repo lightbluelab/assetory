@@ -5,21 +5,30 @@ function contributionGroup(row){
 function contributionLabel(name){
   return name.startsWith("资产·")?name.slice(3):name;
 }
+function balanceBucket(row,value){
+  return value>=0?"asset":row.cls==="stock"?"short":"debt";
+}
 function balanceTotals(balance,fxRates){
-  let net=0, assets=0, liab=0, investments=0, cash=0;
-  (balance||[]).forEach(row=>{
+  let net=0, assets=0, liab=0, investments=0, cash=0, positiveAssets=0, longInvestments=0;
+  for(const row of balance||[]){
     const sign=ASSET_CLASSES[row.cls]?.sign||1;
     const rate=Number(fxRates?.[row.currency||"CNY"]||1);
     const value=rowNative(row)*rate*sign;
     net+=value;
     if(row.cls==="cash") cash+=value;
-    if(value<0) liab+=value;
-    else {
-      assets+=value;
-      if(row.cls==="stock"||row.cls==="fund") investments+=value;
+    const bucket=balanceBucket(row,value);
+    if(bucket==="debt"){
+      liab+=value;
+      continue;
     }
-  });
-  return {net,assets,liab,investments,cash};
+    assets+=value;
+    if(bucket==="asset") positiveAssets+=value;
+    if(row.cls==="stock"||row.cls==="fund"){
+      investments+=value;
+      if(bucket==="asset") longInvestments+=value;
+    }
+  }
+  return {net,assets,liab,investments,cash,positiveAssets,longInvestments};
 }
 // 期初是账本的显式数据，不再从期末反向猜测。快照只保存会变化的数值字段，
 // 展示和汇总所需的分组、币种等元数据从当月资产行合并。
@@ -376,7 +385,7 @@ function renderTrendSummary(base,last){
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
     ${changeCard("净资产", last.net, base.net)}
     ${changeCard("总资产", last.assets, base.assets)}
-    ${changeCard("投资资产", last.investments, base.investments)}
+    ${changeCard("投资净市值", last.investments, base.investments)}
     ${changeCard("可用现金流", last.cash, base.cash)}
   </div>`;
 }
@@ -669,12 +678,14 @@ function distributionMonths(keys,investment){
       estimated ||= unconfirmedCurrenciesForRate(ledger.months[key].fxRates,row.currency||"CNY");
       const target=value>0?positive:negative;
       let name;
-      if(value<0) name=row.cls==="liability"?"负债":row.cls==="stock"?"股票空头":"其他负余额";
+      if(value<0) name=balanceBucket(row,value)==="short"?"股票空头":row.cls==="liability"?"负债":"其他负余额";
       else if(investment) name=row.group||"未分组";
       else name=holding?"投资":row.cls==="liability"?"其他资产":ASSET_CLASSES[row.cls].name;
       target.set(name,(target.get(name)||0)+value);
     }
-    return {key,positive,negative,estimated,total:investment?totals.investments:totals.assets,
+    // 柱高和占比分母都用正余额；净额单独展示，避免多空抵消隐藏持仓。
+    return {key,positive,negative,estimated,total:investment?totals.longInvestments:totals.positiveAssets,
+      netTotal:investment?totals.investments:totals.assets,
       net:totals.net,gap:index>0&&previousMonthKey(key)!==keys[index-1]};
   });
 }
@@ -793,9 +804,10 @@ function distributionBreakdown(m,series,index,investment,netLine){
   }
   const positive=series.filter(s=>!s.negative).map(item).join("");
   const negative=series.filter(s=>s.negative).map(item).join("");
-  const total=row(investment?"投资多头合计":"总资产",m.total,true,"dist-total");
+  const total=row(investment?"投资多头合计":"正资产合计",m.total,true,"dist-total");
+  const netTotal=m.negative.has("股票空头")?row(investment?"投资净市值":"总资产（含空头）",m.netTotal,false,"dist-total"):"";
   const net=netLine?row('<i class="dist-line"></i>月末净资产',m.net,false,"dist-total"):"";
-  return `<div class="dist-row dist-heading"><span>${m.estimated?"汇率暂估":"分组"}</span><span>金额（千元）</span><span>占比</span></div>${positive}${total}${negative}${net}`;
+  return `<div class="dist-row dist-heading"><span>${m.estimated?"汇率暂估":"分组"}</span><span>金额（千元）</span><span>占比</span></div>${positive}${total}${negative}${netTotal}${net}`;
 }
 
 let distributionObserver;
@@ -809,7 +821,7 @@ function renderDistribution(keys){
     return;
   }
   const gaps=months.some(m=>m.gap)?" · 虚线表示缺月":"";
-  const base=investment?"投资多头":"总资产";
+  const base=investment?"投资多头合计":"正资产合计";
   const caption=share?`以${base}为 100%${series.some(s=>s.negative)?"，负值向下显示":""}`:"月末金额（K = 千元）";
   chart.innerHTML=`<div class="distribution-layout">
     <div class="dist-figure">
