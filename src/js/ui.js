@@ -38,6 +38,7 @@ function renderMonthTabs(){
       ${k===latestKey?`<button type="button" class="close" data-del="${k}" title="删除此月（将先下载备份）" aria-label="删除 ${k}">✕</button>`:""}
     </div>`).join("");
   nav.innerHTML=`<div class="month-navigation">
+    <h2 id="monthHeading">月度明细</h2>
     ${yearOptions?`<select class="year-select" aria-label="选择年份">${yearOptions}</select>
     <div class="month-list" role="group" aria-label="选择月份">${monthTabs}</div>`:""}
     <button type="button" class="add-tab" id="btnAddMonth">＋ 添加月份</button>

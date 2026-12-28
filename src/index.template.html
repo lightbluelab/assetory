@@ -30,20 +30,37 @@
   <section class="trend-area">
     <div class="trend-head">
       <h2>整体趋势</h2>
+      <div class="trend-switch" id="trendView" role="group" aria-label="趋势视图">
+        <button value="profit" aria-pressed="true">盈亏归因</button>
+        <button value="distribution" aria-pressed="false">资产分布</button>
+      </div>
       <div class="trend-win">
-        <select id="trendWindow">
-          <option value="12">最近12个月</option>
+        <select id="trendWindow" aria-label="趋势区间">
+          <option value="12" selected>最近12个月</option>
           <option value="ytd">年初至今</option>
-          <option value="all" selected>全部</option>
+          <option value="all">全部</option>
           <option value="custom">自定义…</option>
         </select>
         <span id="trendCustom" hidden>
-          <input type="month" id="trendFrom" /> ~ <input type="month" id="trendTo" />
+          <input type="month" id="trendFrom" aria-label="开始月份" /> ~ <input type="month" id="trendTo" aria-label="结束月份" />
         </span>
       </div>
     </div>
     <p id="trendFxWarning" class="fx-warning" hidden>部分月份汇率待确认，趋势中的人民币金额为暂估值。</p>
     <div id="trendSummary" class="trend-summary"></div>
+    <div id="distributionPanel" class="chart-block" hidden>
+      <div class="distribution-controls">
+        <div class="trend-switch" id="distributionScope" role="group" aria-label="资产范围">
+          <button value="all" aria-pressed="true">整体资产</button>
+          <button value="investment" aria-pressed="false">投资资产</button>
+        </div>
+        <div class="trend-switch" id="distributionMode" role="group" aria-label="显示方式">
+          <button value="amount" aria-pressed="true">金额</button>
+          <button value="share" aria-pressed="false">占比</button>
+        </div>
+      </div>
+      <div id="distributionChart"></div>
+    </div>
     <div id="trendCharts"></div>
     <details id="trendDetails" class="trend-details" hidden>
       <summary><span>盈亏详情</span><span class="details-action">查看详情</span></summary>
@@ -52,7 +69,7 @@
   </section>
 
   <nav class="month-tabs" id="monthTabs" aria-label="账本年份和月份"></nav>
-  <section id="monthPanel" class="month-panel"></section>
+  <section id="monthPanel" class="month-panel" aria-labelledby="monthHeading"></section>
 </main>
 
 <footer class="statusbar">

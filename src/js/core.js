@@ -344,10 +344,11 @@ function fmtCompact(n){
 function fmt(n){ return fmtCompact(n); }
 function fmtTrend(n){
   if(n==null||isNaN(n)) return "-";
-  return fmtCompact(n);
+  const thousands=Math.trunc(Math.abs(n)/1000);
+  return (n<0?"-":"")+(n!==0&&!thousands?"＜1":thousands.toLocaleString("zh-CN"))+"K";
 }
-function amount(n){
-  const full=fmtFull(n), compact=fmtCompact(n);
+function amount(n,formatter=fmtCompact){
+  const full=fmtFull(n), compact=formatter(n);
   return `<span class="amount" title="完整金额：${full}">${compact}</span>`;
 }
 function roundedMoney(n){

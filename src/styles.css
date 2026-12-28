@@ -42,7 +42,15 @@ h2{margin:4px 0 14px;font-size:20px;font-family:var(--serif);font-weight:600;let
 h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
 .trend-area{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-bottom:18px;box-shadow:0 1px 3px rgba(80,60,30,.06)}
 .trend-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
-.trend-head h2{margin:0}
+.trend-head h2,.month-navigation h2{margin:0 8px 0 0;white-space:nowrap}
+.trend-switch{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.trend-switch button{background:transparent;border:0;border-radius:6px;padding:7px 13px;white-space:nowrap;transition:none}
+.trend-switch button:hover{background:var(--panel2)}
+.trend-switch button[aria-pressed=true]{background:var(--accent);color:var(--panel);font-weight:600}
+.trend-switch button:focus-visible,.dist-month button:focus-visible,.dist-scroll:focus-visible{outline:2px solid var(--amber)}
+#trendView{margin-right:auto;background:var(--panel2)}
+#trendCustom:not([hidden]){display:flex;align-items:center;gap:5px;max-width:100%}
+#trendCustom input{min-width:0;flex:1}
 .trend-win{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .trend-summary{margin:14px 0}
 .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
@@ -90,14 +98,48 @@ svg .zero-line{stroke:#6f675a;stroke-width:1.5;stroke-opacity:.9}
 .chart-tip .tip-net{border-top:1px solid var(--line);margin-top:4px;padding-top:5px}
 .chart-tip .tip-net span{color:var(--text);font-weight:600}
 .chart-tip .tip-change{display:block;margin-top:1px;color:var(--muted);font-size:10px;font-weight:500}
+.distribution-controls,.dist-month{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.distribution-layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:20px;margin-top:14px}
+.dist-caption,.dist-empty,.dist-heading{font-size:12px;color:#726957}
+.dist-empty{margin:40px 0;text-align:center}
+.dist-caption{margin:2px 0 9px}
+.dist-plot{display:flex;gap:6px;font-size:11px;color:#726957}
+.dist-axis{position:relative;flex:none;width:44px}
+.dist-axis span{position:absolute;right:0;transform:translateY(-50%)}
+.dist-scroll{min-width:0;flex:1;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.dist-scroll svg{display:block}
+.dist-scroll text{fill:currentColor;text-anchor:middle}
+.distribution-hit{fill:transparent;cursor:pointer}
+.distribution-hit.selected{fill:var(--accent);fill-opacity:.07;rx:5px}
+.dist-info{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 13px;align-self:start;font-size:13px}
+.dist-month button{width:34px;height:30px;padding:0;font:20px/1 Georgia,serif}
+.dist-month button:disabled{opacity:.4;cursor:default}
+.dist-row{display:grid;grid-template-columns:minmax(0,1fr) 35% 58px;align-items:center;gap:5px;padding:4px 0;text-align:right;overflow-wrap:anywhere}
+.dist-row>:first-child{display:flex;align-items:center;gap:6px;text-align:left}
+.dist-row>:last-child{color:#726957}
+.dist-heading{margin-top:6px}
+.dist-total{border-top:1px solid var(--line);font-weight:600;margin-top:3px;padding-top:7px}
+.dist-line{flex:none;background:var(--text);width:12px;height:2px}
+.dist-info summary{display:block;cursor:pointer;color:var(--accent)}
+.dist-info summary::-webkit-details-marker{display:none}
+.dist-info summary .dist-row>:first-child:after{content:"▸"}
+.dist-info details[open] summary .dist-row>:first-child:after{content:"▾"}
+.dist-child{padding-left:16px;font-size:12px;color:#726957}
+@media(max-width:830px){
+  .distribution-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+}
 .month-tabs{margin-bottom:0}
 .month-navigation{display:flex;align-items:center;gap:8px}
-.month-navigation:has(.month-list){display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"year months add"}
+.month-navigation h2{grid-area:heading}
+.month-navigation:has(.month-list){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"heading year months add"}
 .year-select{grid-area:year;min-height:40px;font-weight:600;color:var(--accent)}
 .month-list{grid-area:months;position:relative;display:flex;gap:4px;align-items:stretch;overflow-x:auto;scrollbar-width:thin;min-width:0}
 .month-tab{background:var(--panel2);border:1px solid var(--line);border-bottom:none;
   position:relative;display:flex;align-items:stretch;color:var(--muted);border-radius:10px 10px 0 0;flex:0 0 75px;cursor:pointer}
 .month-tab.active{color:var(--accent);background:var(--panel);font-weight:600;box-shadow:inset 0 2px 0 var(--accent)}
+@media(min-width:721px){
+  .month-tab{flex-shrink:1;min-width:64px}
+}
 .month-tab .month-select,.month-tab .close{background:transparent;border:0;color:inherit;font:inherit;white-space:nowrap}
 .month-tab .month-select{width:100%;min-height:44px;padding:10px 0;text-align:center;font-size:14px}
 .month-tab .month-select:hover{color:var(--accent)}
@@ -312,7 +354,12 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .ledger-ctrl>button,.topbar-link{width:100%;min-width:0;justify-content:center;padding:8px 7px}
   main{padding:12px;max-width:none}
   .trend-area,.month-panel{padding:14px;border-radius:10px}
-  .trend-head{align-items:flex-start}
+  #trendView{margin-right:0}
+  .trend-switch button{padding:8px 10px}
+  .dist-info{padding:9px 10px}
+  .dist-month button{height:34px;width:40px}
+  .dist-plot{font-size:10px;gap:3px}
+  .dist-axis{width:38px}
   .trend-win{width:100%}
   .trend-win select{flex:1;min-width:0}
   .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
@@ -323,7 +370,7 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .chart-svg{height:170px}
   .legend{gap:8px 12px}
   .month-tabs{margin-left:-12px;margin-right:-12px;padding:0 12px}
-  .month-navigation:has(.month-list){grid-template-columns:1fr auto;grid-template-areas:"year add" "months months"}
+  .month-navigation:has(.month-list){grid-template-columns:auto 1fr auto;grid-template-areas:"heading year add" "months months months"}
   .year-select{justify-self:start}
   .month-tabs:has(.month-list)+.month-panel{border-top-left-radius:0;border-top-right-radius:0}
   .tbl-head{gap:8px;align-items:flex-start;flex-wrap:wrap}
@@ -391,6 +438,12 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .detail-loans .currency-code{display:block}
 }
 @media (max-width:380px){
+  .month-navigation h2{margin-right:0}
+  .year-select,.add-tab{padding-inline:6px}
+  .trend-switch button{padding:8px 6px;font-size:12px}
+  .dist-info{font-size:12px;padding:8px}
+  .dist-row{grid-template-columns:minmax(0,1fr) 34% 53px;gap:3px}
+  .dist-row>:first-child{gap:3px}
   .ledger-ctrl>button,.topbar-link{font-size:13px}
   .profit-detail-table:not(.detail-cash-table){min-width:0}
   .profit-detail-table:not(.detail-cash-table) tr>th:first-child{min-width:80px;max-width:90px}

@@ -63,6 +63,123 @@ checkTrends(()=>{
   assert.deepEqual(trendMonthKeys(),[year+"-01"]);
 });
 
+// 趋势金额统一截到整千，保留原始精度供查看，月度卡片仍按原单位显示。
+checkTrends(()=>{
+  assert.equal(fmtTrend(2133617.5),"2,133K");
+  assert.equal(fmtTrend(-797500),"-797K");
+  assert.equal(fmtTrend(999),"＜1K");
+  assert.equal(fmtTrend(0),"0K");
+  assert.match(amount(2133617.5),/>2.13M</);
+  assert.match(amount(2133617.5,fmtTrend),/完整金额：2,133,617.5">2,133K</);
+  const months=[{total:12000,negative:new Map([["负债",-3000]])}];
+  assert.ok(distributionScale(months,false).ticks.every(n=>n%1000===0));
+});
+
+// 分布按当月末持仓和当月汇率计算。空头、借款、现金负余额各计一次。
+checkTrends(()=>{
+  const stock={id:"s",cls:"stock",qty:2,price:5,group:"中概股",market:"US",currency:"USD"};
+  const balance=[stock,{...stock,id:"short",qty:-1.5},{cls:"fund",value:40,group:"中概股"},
+    {cls:"fund",value:25,group:"债券"},{cls:"fixed",value:1000,group:"债券"},
+    {cls:"cash",value:100},{cls:"cash",value:-20},{cls:"liability",value:1400}];
+  ledger={months:{
+    "2026-01":{balance,fxRates:{CNY:1,USD:8}},
+    "2026-03":{balance:[{...stock,group:"美股"}],fxRates:{CNY:1,USD:7}},
+    "2026-04":{balance:[{...stock,qty:-1}],fxRates:{CNY:1}},
+    "2026-05":{balance:[],fxRates:{CNY:1}}
+  }};
+  const before=JSON.stringify(ledger);
+  const keys=monthKeys(), all=distributionMonths(keys,false), inv=distributionMonths(keys,true);
+  assert.deepEqual([...all[0].positive],[["投资",145],["固定资产",1000],["现金",100]]);
+  assert.deepEqual([...all[0].negative],[["股票空头",-60],["其他负余额",-20],["负债",-1400]]);
+  assert.equal(all[0].total,1245);
+  assert.equal(all[0].net,-235);
+  assert.deepEqual([...inv[0].positive],[["中概股",120],["债券",25]]);
+  assert.deepEqual([...inv[0].negative],[["股票空头",-60]]);
+  assert.equal(inv[0].total,145);
+  assert.deepEqual([...inv[1].positive],[["美股",70]]);
+  assert.deepEqual(inv.map(m=>m.gap),[false,true,false,false]);
+  assert.equal(inv[2].total,0);
+  assert.equal(inv[2].estimated,true);
+  assert.equal(inv[2].negative.get("股票空头"),-5);
+  assert.equal(inv[1].estimated,false);
+  assert.equal(distributionSeries([inv[3]],true).length,0);
+  const groups=distributionSeries(inv,true);
+  assert.match(distributionBreakdown(inv[0],groups,0,true,false),/82\.8%/);
+  assert.doesNotMatch(distributionBreakdown(inv[2],groups,2,true,false),/%|NaN|Infinity/);
+  const classes=distributionSeries(all,false);
+  const amount=distributionPlot(all,classes,false,true,400);
+  assert.match(amount.svg,/<path d="M[^"]+M[^"]+L/);
+  assert.equal(amount.svg.match(/<circle /g).length,4);
+  const share=distributionPlot(all,classes,true,false,400);
+  assert.doesNotMatch(share.svg,/<path|<circle|NaN|Infinity/);
+  assert.match(share.axis,/100%/);
+  assert.match(share.axis,/-150%/);
+  for(const debt of classes.filter(s=>s.negative)) assert.ok(share.svg.includes(debt.color));
+  const info=distributionBreakdown(all[0],classes,0,false,false);
+  assert.match(info,/总资产.*100\.0%.*负债.*-112\.4%.*股票空头.*-4\.8%.*其他负余额.*-1\.6%/s);
+  assert.match(distributionBreakdown(inv[0],groups,0,true,false),/股票空头.*-41\.4%/);
+  const investment=distributionPlot(inv,groups,true,false,400);
+  assert.match(investment.axis,/-50%/);
+  assert.ok(investment.svg.includes(groups.find(s=>s.negative).color));
+  assert.equal(distributionScale([inv[1]],true).low,0);
+  const noLong=distributionPlot([inv[2]],distributionSeries([inv[2]],true),true,false,240);
+  assert.match(noLong.svg,/>—</);
+  assert.doesNotMatch(noLong.svg,/NaN|Infinity/);
+  const onlyShort=distributionPlot([inv[2]],distributionSeries([inv[2]],true),false,false,240);
+  assert.doesNotMatch(onlyShort.svg,/NaN|Infinity/);
+  assert.equal(JSON.stringify(ledger),before);
+});
+
+// 演示账本每月的图中各层与月表交叉核对，包括汇率小数和流水引用。
+checkTrends(()=>{
+  ledger=loadLedger(JSON.parse(source("assetory-demo-ledger.json")));
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7);
+  const keys=monthKeys();
+  for(const investment of [false,true]){
+    const months=distributionMonths(keys,investment), series=distributionSeries(months,investment);
+    months.forEach((m,i)=>{
+      const totals=monthTotals(m.key);
+      const sum=negative=>series.filter(s=>s.negative===negative).reduce((a,s)=>a+s.values[i],0);
+      near(sum(false),investment?totals.investments:totals.assets);
+      if(!investment){
+        near(sum(true),totals.liab);
+        near(sum(false)+sum(true),m.net);
+        near(m.net,totals.net);
+      }
+    });
+  }
+  for(const {balance,flows} of Object.values(ledger.months)){
+    const ids=new Set(balance.map(r=>r.id));
+    for(const flow of flows) for(const id of [flow.fromAssetId,flow.toAssetId]) if(id) assert.ok(ids.has(id));
+  }
+});
+
+// 组合名称来自账本，合并层可展开，用户自定义的「其他」和特殊字符必须保留。
+checkTrends(()=>{
+  const names=["其他","A股","美股","债券","股票空头","__proto__","<小组>","", "小组2"];
+  const balance=names.map((group,i)=>({cls:"fund",value:100-i,group}));
+  ledger={months:{}};
+  for(let i=0;i<30;i++){
+    const key=(2022+Math.floor(i/12))+"-"+String(1+i%12).padStart(2,"0");
+    ledger.months[key]={balance,fxRates:{CNY:1}};
+  }
+  assert.equal(trendState.view,"profit");
+  assert.deepEqual(trendMonthKeys(),monthKeys().slice(-12));
+  trendState.win="all";
+  const months=distributionMonths(trendMonthKeys(),true), series=distributionSeries(months,true);
+  assert.equal(months.length,30);
+  assert.equal(series.length,7);
+  assert.equal(new Set(series.map(s=>s.color)).size,7);
+  assert.deepEqual(series.at(-1).rest,["<小组>","未分组","小组2"]);
+  assert.equal(series.reduce((sum,s)=>sum+s.values[0],0),months[0].total);
+  const html=distributionBreakdown(months[0],series,0,true,false);
+  assert.match(html,/<details>.*&lt;小组&gt;.*未分组.*小组2/s);
+  assert.doesNotMatch(html,/<小组>/);
+  const single=distributionSeries([months.at(-1)],true);
+  assert.deepEqual(single.map(s=>s.color),series.map(s=>s.color));
+  assert.doesNotMatch(distributionPlot(months,series,true,false,960).svg,/NaN|Infinity/);
+});
+
 // 允许恰好归零和从零开空；禁止一笔交易穿过零仓。
 {
   const tx=source("src/js/transactions.js");

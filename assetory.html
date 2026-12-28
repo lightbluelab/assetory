@@ -56,7 +56,15 @@ h2{margin:4px 0 14px;font-size:20px;font-family:var(--serif);font-weight:600;let
 h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
 .trend-area{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-bottom:18px;box-shadow:0 1px 3px rgba(80,60,30,.06)}
 .trend-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
-.trend-head h2{margin:0}
+.trend-head h2,.month-navigation h2{margin:0 8px 0 0;white-space:nowrap}
+.trend-switch{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.trend-switch button{background:transparent;border:0;border-radius:6px;padding:7px 13px;white-space:nowrap;transition:none}
+.trend-switch button:hover{background:var(--panel2)}
+.trend-switch button[aria-pressed=true]{background:var(--accent);color:var(--panel);font-weight:600}
+.trend-switch button:focus-visible,.dist-month button:focus-visible,.dist-scroll:focus-visible{outline:2px solid var(--amber)}
+#trendView{margin-right:auto;background:var(--panel2)}
+#trendCustom:not([hidden]){display:flex;align-items:center;gap:5px;max-width:100%}
+#trendCustom input{min-width:0;flex:1}
 .trend-win{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .trend-summary{margin:14px 0}
 .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
@@ -104,14 +112,48 @@ svg .zero-line{stroke:#6f675a;stroke-width:1.5;stroke-opacity:.9}
 .chart-tip .tip-net{border-top:1px solid var(--line);margin-top:4px;padding-top:5px}
 .chart-tip .tip-net span{color:var(--text);font-weight:600}
 .chart-tip .tip-change{display:block;margin-top:1px;color:var(--muted);font-size:10px;font-weight:500}
+.distribution-controls,.dist-month{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.distribution-layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:20px;margin-top:14px}
+.dist-caption,.dist-empty,.dist-heading{font-size:12px;color:#726957}
+.dist-empty{margin:40px 0;text-align:center}
+.dist-caption{margin:2px 0 9px}
+.dist-plot{display:flex;gap:6px;font-size:11px;color:#726957}
+.dist-axis{position:relative;flex:none;width:44px}
+.dist-axis span{position:absolute;right:0;transform:translateY(-50%)}
+.dist-scroll{min-width:0;flex:1;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.dist-scroll svg{display:block}
+.dist-scroll text{fill:currentColor;text-anchor:middle}
+.distribution-hit{fill:transparent;cursor:pointer}
+.distribution-hit.selected{fill:var(--accent);fill-opacity:.07;rx:5px}
+.dist-info{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 13px;align-self:start;font-size:13px}
+.dist-month button{width:34px;height:30px;padding:0;font:20px/1 Georgia,serif}
+.dist-month button:disabled{opacity:.4;cursor:default}
+.dist-row{display:grid;grid-template-columns:minmax(0,1fr) 35% 58px;align-items:center;gap:5px;padding:4px 0;text-align:right;overflow-wrap:anywhere}
+.dist-row>:first-child{display:flex;align-items:center;gap:6px;text-align:left}
+.dist-row>:last-child{color:#726957}
+.dist-heading{margin-top:6px}
+.dist-total{border-top:1px solid var(--line);font-weight:600;margin-top:3px;padding-top:7px}
+.dist-line{flex:none;background:var(--text);width:12px;height:2px}
+.dist-info summary{display:block;cursor:pointer;color:var(--accent)}
+.dist-info summary::-webkit-details-marker{display:none}
+.dist-info summary .dist-row>:first-child:after{content:"▸"}
+.dist-info details[open] summary .dist-row>:first-child:after{content:"▾"}
+.dist-child{padding-left:16px;font-size:12px;color:#726957}
+@media(max-width:830px){
+  .distribution-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+}
 .month-tabs{margin-bottom:0}
 .month-navigation{display:flex;align-items:center;gap:8px}
-.month-navigation:has(.month-list){display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"year months add"}
+.month-navigation h2{grid-area:heading}
+.month-navigation:has(.month-list){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"heading year months add"}
 .year-select{grid-area:year;min-height:40px;font-weight:600;color:var(--accent)}
 .month-list{grid-area:months;position:relative;display:flex;gap:4px;align-items:stretch;overflow-x:auto;scrollbar-width:thin;min-width:0}
 .month-tab{background:var(--panel2);border:1px solid var(--line);border-bottom:none;
   position:relative;display:flex;align-items:stretch;color:var(--muted);border-radius:10px 10px 0 0;flex:0 0 75px;cursor:pointer}
 .month-tab.active{color:var(--accent);background:var(--panel);font-weight:600;box-shadow:inset 0 2px 0 var(--accent)}
+@media(min-width:721px){
+  .month-tab{flex-shrink:1;min-width:64px}
+}
 .month-tab .month-select,.month-tab .close{background:transparent;border:0;color:inherit;font:inherit;white-space:nowrap}
 .month-tab .month-select{width:100%;min-height:44px;padding:10px 0;text-align:center;font-size:14px}
 .month-tab .month-select:hover{color:var(--accent)}
@@ -326,7 +368,12 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .ledger-ctrl>button,.topbar-link{width:100%;min-width:0;justify-content:center;padding:8px 7px}
   main{padding:12px;max-width:none}
   .trend-area,.month-panel{padding:14px;border-radius:10px}
-  .trend-head{align-items:flex-start}
+  #trendView{margin-right:0}
+  .trend-switch button{padding:8px 10px}
+  .dist-info{padding:9px 10px}
+  .dist-month button{height:34px;width:40px}
+  .dist-plot{font-size:10px;gap:3px}
+  .dist-axis{width:38px}
   .trend-win{width:100%}
   .trend-win select{flex:1;min-width:0}
   .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
@@ -337,7 +384,7 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .chart-svg{height:170px}
   .legend{gap:8px 12px}
   .month-tabs{margin-left:-12px;margin-right:-12px;padding:0 12px}
-  .month-navigation:has(.month-list){grid-template-columns:1fr auto;grid-template-areas:"year add" "months months"}
+  .month-navigation:has(.month-list){grid-template-columns:auto 1fr auto;grid-template-areas:"heading year add" "months months months"}
   .year-select{justify-self:start}
   .month-tabs:has(.month-list)+.month-panel{border-top-left-radius:0;border-top-right-radius:0}
   .tbl-head{gap:8px;align-items:flex-start;flex-wrap:wrap}
@@ -405,6 +452,12 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .detail-loans .currency-code{display:block}
 }
 @media (max-width:380px){
+  .month-navigation h2{margin-right:0}
+  .year-select,.add-tab{padding-inline:6px}
+  .trend-switch button{padding:8px 6px;font-size:12px}
+  .dist-info{font-size:12px;padding:8px}
+  .dist-row{grid-template-columns:minmax(0,1fr) 34% 53px;gap:3px}
+  .dist-row>:first-child{gap:3px}
   .ledger-ctrl>button,.topbar-link{font-size:13px}
   .profit-detail-table:not(.detail-cash-table){min-width:0}
   .profit-detail-table:not(.detail-cash-table) tr>th:first-child{min-width:80px;max-width:90px}
@@ -431,20 +484,37 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   <section class="trend-area">
     <div class="trend-head">
       <h2>整体趋势</h2>
+      <div class="trend-switch" id="trendView" role="group" aria-label="趋势视图">
+        <button value="profit" aria-pressed="true">盈亏归因</button>
+        <button value="distribution" aria-pressed="false">资产分布</button>
+      </div>
       <div class="trend-win">
-        <select id="trendWindow">
-          <option value="12">最近12个月</option>
+        <select id="trendWindow" aria-label="趋势区间">
+          <option value="12" selected>最近12个月</option>
           <option value="ytd">年初至今</option>
-          <option value="all" selected>全部</option>
+          <option value="all">全部</option>
           <option value="custom">自定义…</option>
         </select>
         <span id="trendCustom" hidden>
-          <input type="month" id="trendFrom" /> ~ <input type="month" id="trendTo" />
+          <input type="month" id="trendFrom" aria-label="开始月份" /> ~ <input type="month" id="trendTo" aria-label="结束月份" />
         </span>
       </div>
     </div>
     <p id="trendFxWarning" class="fx-warning" hidden>部分月份汇率待确认，趋势中的人民币金额为暂估值。</p>
     <div id="trendSummary" class="trend-summary"></div>
+    <div id="distributionPanel" class="chart-block" hidden>
+      <div class="distribution-controls">
+        <div class="trend-switch" id="distributionScope" role="group" aria-label="资产范围">
+          <button value="all" aria-pressed="true">整体资产</button>
+          <button value="investment" aria-pressed="false">投资资产</button>
+        </div>
+        <div class="trend-switch" id="distributionMode" role="group" aria-label="显示方式">
+          <button value="amount" aria-pressed="true">金额</button>
+          <button value="share" aria-pressed="false">占比</button>
+        </div>
+      </div>
+      <div id="distributionChart"></div>
+    </div>
     <div id="trendCharts"></div>
     <details id="trendDetails" class="trend-details" hidden>
       <summary><span>盈亏详情</span><span class="details-action">查看详情</span></summary>
@@ -453,7 +523,7 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   </section>
 
   <nav class="month-tabs" id="monthTabs" aria-label="账本年份和月份"></nav>
-  <section id="monthPanel" class="month-panel"></section>
+  <section id="monthPanel" class="month-panel" aria-labelledby="monthHeading"></section>
 </main>
 
 <footer class="statusbar">
@@ -1024,10 +1094,11 @@ function fmtCompact(n){
 function fmt(n){ return fmtCompact(n); }
 function fmtTrend(n){
   if(n==null||isNaN(n)) return "-";
-  return fmtCompact(n);
+  const thousands=Math.trunc(Math.abs(n)/1000);
+  return (n<0?"-":"")+(n!==0&&!thousands?"＜1":thousands.toLocaleString("zh-CN"))+"K";
 }
-function amount(n){
-  const full=fmtFull(n), compact=fmtCompact(n);
+function amount(n,formatter=fmtCompact){
+  const full=fmtFull(n), compact=formatter(n);
   return `<span class="amount" title="完整金额：${full}">${compact}</span>`;
 }
 function roundedMoney(n){
@@ -2723,7 +2794,16 @@ function periodAttributions(keys){
 }
 
 // ================= 趋势区 =================
-let trendState={win:"all", from:null, to:null};
+const trendState={win:"12",from:null,to:null,view:"profit",scope:"all",mode:"amount"};
+for(const [id,field] of [["trendView","view"],["distributionScope","scope"],["distributionMode","mode"]]){
+  $(id).addEventListener("click",event=>{
+    const button=event.target.closest("button");
+    if(!button||trendState[field]===button.value) return;
+    trendState[field]=button.value;
+    for(const option of $(id).querySelectorAll("button")) option.setAttribute("aria-pressed",String(option===button));
+    renderTrend();
+  });
+}
 function trendMonthKeys(){
   const all=monthKeys();
   if(!all.length) return [];
@@ -2740,23 +2820,32 @@ function trendMonthKeys(){
 function palette(i){ const c=["#2e6f4e","#b8923f","#2f4858","#a6392f","#7d5ba6","#3d7ea6","#c77b3a","#6b8e3d","#9c5a4a","#5a6b8c"]; return c[i%c.length]; }
 function renderTrend(){
   const keys=trendMonthKeys();
+  const distribution=trendState.view==="distribution";
+  distributionObserver?.disconnect();
+  distributionObserver=null;
+  $("distributionPanel").hidden=!distribution||!keys.length;
+  $("distributionChart").innerHTML="";
+  $("trendCharts").innerHTML="";
+  window.__profitHover=null;
   $("trendFxWarning").hidden=true;
   const details=$("trendDetails"), body=$("trendDetailsBody");
   body.innerHTML="";
   details.ontoggle=null;
-  details.hidden=!keys.length;
+  details.hidden=distribution||!keys.length;
   if(!keys.length){
     $("trendSummary").innerHTML=ledger?`<div class="mut">暂无数据</div>`:"";
-    $("trendCharts").innerHTML="";
-    window.__profitHover=null;
     details.open=false;
     return;
   }
-  const months=periodAttributions(keys);
   const base=periodOpeningTotals(keys[0]), last=monthTotals(keys.at(-1));
   renderTrendSummary(base,last);
   const previous=previousAvailableMonthKey(keys[0]);
   $("trendFxWarning").hidden=![...keys,...(previous?[previous]:[])].some(key=>unconfirmedCurrencies(key).length);
+  if(distribution){
+    renderDistribution(keys);
+    return;
+  }
+  const months=periodAttributions(keys);
   $("trendCharts").innerHTML=profitChart(keys,months);
   // 首次展开时复用图表的计算结果，切换日期或账本后才需要重绘。
   function updateDetails(){
@@ -2803,13 +2892,13 @@ document.addEventListener("mouseout", e=>{
 });
 
 function renderTrendSummary(base,last){
-  const signed=(n)=>`${n>0?"+":""}${amount(n)}`;
+  const signed=(n)=>`${n>0?"+":""}${amount(n,fmtTrend)}`;
   const changeCard=(label,cur,b)=>{
     const d=cur-b, tone=d>0?"pos":d<0?"neg":"neutral";
     return `<div class="card trend-card ${tone}">
       <div class="change-label"><span>${label}</span></div>
       <div class="change-value num ${tone==="neutral"?"":tone}">${signed(d)}</div>
-      <div class="change-meta"><span>期初 ${amount(b)}</span><span>期末 ${amount(cur)}</span></div>
+      <div class="change-meta"><span>期初 ${amount(b,fmtTrend)}</span><span>期末 ${amount(cur,fmtTrend)}</span></div>
     </div>`;
   };
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
@@ -3042,7 +3131,7 @@ function profitSummaryCards(names,data,colorFor){
     const tone=value>0?"pos":value<0?"neg":"neutral";
     const label=contributionLabel(name);
     const index=names.indexOf(name);
-    return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value)}</div></div>`;
+    return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value,fmtTrend)}</div></div>`;
   }).join("");
   return `<div class="profit-summary"><div class="cards">${cards}</div></div>`;
 }
@@ -3067,7 +3156,7 @@ function profitChart(keys,rawData=periodAttributions(keys)){
       const value=d.deltas[name]||0; if(!value) return;
       const h=Math.abs(value)*scale, y=value>0?zeroY-(pos+value)*scale:zeroY+neg*scale;
       if(value>0) pos+=value; else neg+=Math.abs(value);
-      bars+=`<rect x="${x(i)-bw/2}" y="${y}" width="${bw}" height="${h}" rx="2" fill="${colorFor(name,ni)}" fill-opacity=".86"><title>${escapeHTML(name)} ${value>0?"+":""}${fmtMoney(value)}</title></rect>`;
+      bars+=`<rect x="${x(i)-bw/2}" y="${y}" width="${bw}" height="${h}" rx="2" fill="${colorFor(name,ni)}" fill-opacity=".86"><title>${escapeHTML(name)} ${value>0?"+":""}${fmtTrend(value)}</title></rect>`;
     });
   });
   const line=smoothPath(data.map((d,i)=>[x(i),zeroY-d.netDelta*scale]));
@@ -3092,6 +3181,232 @@ function profitChart(keys,rawData=periodAttributions(keys)){
 // 月份标签行(HTML, 避免SVG拉伸变形)
 function xAxisLabels(keys){
   return `<div class="xaxis">${keys.map(k=>`<span>${k.slice(2)}</span>`).join("")}</div>`;
+}
+
+// 月末分布只读当月资产行。负数按来源拆分，不能再把月表的 liab 作为一层叠加。
+function distributionMonths(keys,investment){
+  return keys.map((key,index)=>{
+    const totals=monthTotals(key);
+    const positive=new Map(), negative=new Map();
+    let estimated=false;
+    for(const row of ledger.months[key].balance){
+      const holding=row.cls==="stock"||row.cls==="fund";
+      if(investment&&!holding) continue;
+      const value=rowCNY(row,key);
+      if(!value) continue;
+      estimated ||= unconfirmedCurrenciesForRate(ledger.months[key].fxRates,row.currency||"CNY");
+      const target=value>0?positive:negative;
+      let name;
+      if(value<0) name=row.cls==="liability"?"负债":row.cls==="stock"?"股票空头":"其他负余额";
+      else if(investment) name=row.group||"未分组";
+      else name=holding?"投资":row.cls==="liability"?"其他资产":ASSET_CLASSES[row.cls].name;
+      target.set(name,(target.get(name)||0)+value);
+    }
+    return {key,positive,negative,estimated,total:investment?totals.investments:totals.assets,
+      net:totals.net,gap:index>0&&previousMonthKey(key)!==keys[index-1]};
+  });
+}
+
+function distributionSeries(months,investment){
+  const classes=[["固定资产","#567989"],["投资","#43836c"],["现金","#d5a34f"],["其他资产","#9286ad"]];
+  const debts=[["负债","#c9735e"],["股票空头","#904353"],["其他负余额","#a47856"]];
+  const series=(name,color,negative=false)=>({name,color,negative,
+    values:months.map(m=>(negative?m.negative:m.positive).get(name)||0)});
+  const visible=s=>s.values.some(Boolean);
+  let positive;
+  if(!investment){
+    positive=classes.map(([name,color])=>series(name,color)).filter(visible);
+  }else{
+    const totals=new Map();
+    for(const m of months) for(const [name,value] of m.positive) totals.set(name,(totals.get(name)||0)+value);
+    const ranked=[...totals.keys()].sort((a,b)=>totals.get(b)-totals.get(a));
+    const colors=["#43836c","#567989","#d5a34f","#8871a5","#ba8053","#639da0","#839553"];
+    const kept=ranked.length>colors.length?ranked.slice(0,colors.length-1):ranked;
+    // 按全账本首次出现顺序分配色号，避免区间内市值排名变化导致颜色互换。
+    const order=new Set();
+    for(const key of monthKeys()) for(const row of ledger.months[key].balance){
+      if(row.cls==="stock"||row.cls==="fund") order.add(row.group||"未分组");
+    }
+    const assigned=new Map();
+    let index=0;
+    for(const name of order){
+      let slot=index++%colors.length;
+      if(!kept.includes(name)) continue;
+      while(assigned.has(colors[slot])) slot=(slot+1)%colors.length;
+      assigned.set(colors[slot],name);
+    }
+    positive=[...assigned].map(([color,name])=>series(name,color));
+    if(kept.length<ranked.length){
+      const rest=ranked.slice(kept.length);
+      positive.push({name:"其他（合并）",color:"#aaa393",rest,
+        values:months.map(m=>rest.reduce((sum,name)=>sum+(m.positive.get(name)||0),0))});
+    }
+  }
+  return [...positive,...debts.map(([name,color])=>series(name,color,true)).filter(visible)];
+}
+
+function distributionScale(months,share){
+  if(share){
+    // 正负两侧使用同一个分母和线性刻度，负净值时允许负侧超过 100%。
+    let depth=0;
+    for(const m of months){
+      if(!m.total) continue;
+      const debt=[...m.negative.values()].reduce((sum,v)=>sum-v,0);
+      depth=Math.max(depth,debt/m.total*100);
+    }
+    const step=depth<=100?25:depth<=300?50:Math.ceil(depth/400)*100;
+    const ticks=step===25?[0,25,50,75,100]:step===50?[0,50,100]:[0,100];
+    for(let i=1;i<=Math.ceil(depth/step);i++) ticks.unshift(-i*step);
+    return {ticks,low:ticks[0],high:100};
+  }
+  const top=Math.max(...months.map(m=>m.total));
+  const bottom=Math.min(...months.map(m=>[...m.negative.values()].reduce((a,b)=>a+b,0)));
+  if(top-bottom<1000) return {ticks:[0],low:bottom,high:top===bottom?1:top};
+  const step=(top-bottom)/5;
+  const unit=10**Math.floor(Math.log10(step));
+  // 刻度间隔取整千，避免不同网格线显示相同的 K 值。
+  const tick=Math.ceil([1,2,2.5,5,10].find(n=>n*unit>=step)*unit/1000)*1000;
+  const ticks=[];
+  for(let i=Math.floor(bottom/tick);i<=Math.ceil(top/tick);i++) ticks.push(i*tick);
+  return {ticks,low:ticks[0],high:ticks.at(-1)};
+}
+
+function distributionPlot(months,series,share,netLine,width){
+  const height=210, pad=8, slot=width/months.length, bar=Math.min(60,slot*.62);
+  const {ticks,low,high}=distributionScale(months,share);
+  const y=value=>pad+(high-value)/(high-low)*(height-2*pad);
+  const axis=ticks.map(t=>`<span style="top:${y(t)}px">${share?t+"%":fmtTrend(t)}</span>`).join("");
+  let grid=ticks.map(t=>`<line x2="${width}" y1="${y(t)}" y2="${y(t)}" class="${t?"grid":"zero-line"}"/>`).join("");
+  let bars="",line="",dots="",targets="";
+  const stride=Math.ceil(38/slot);
+  months.forEach((m,i)=>{
+    const left=i*slot, x=left+slot/2;
+    if(m.gap) grid+=`<line x1="${left}" x2="${left}" y2="${height}" stroke="var(--muted)" stroke-dasharray="3 4"/>`;
+    let pos=0,neg=0;
+    for(const s of series){
+      const value=s.values[i];
+      if(!value||(share&&!m.total)) continue;
+      const v=share?value/m.total*100:value;
+      const start=v>0?pos:neg;
+      if(v>0) pos+=v; else neg+=v;
+      bars+=`<rect x="${x-bar/2}" width="${bar}" y="${y(Math.max(start,start+v))}" height="${Math.abs(y(start)-y(start+v))}" fill="${s.color}"/>`;
+    }
+    if(netLine){
+      const cy=y(m.net);
+      line+=(i&&!m.gap?"L":"M")+x+","+cy;
+      dots+=`<circle cx="${x}" cy="${cy}" r="3" stroke="var(--text)" stroke-width="1.7" fill="var(--panel)"/>`;
+    }
+    if(share&&!m.total) bars+=`<text x="${x}" y="${height/2}">—</text>`;
+    if((months.length-1-i)%stride===0){
+      const tx=Math.max(19,Math.min(width-19,x));
+      bars+=`<text x="${tx}" y="${height+14}">${escapeHTML(m.key.slice(2))}</text>`;
+    }
+    targets+=`<rect class="distribution-hit" data-i="${i}" x="${left}" width="${slot}" height="${height+20}"/>`;
+  });
+  const net=netLine?`<path d="${line}" fill="none" stroke="var(--text)" stroke-width="2"/>${dots}`:"";
+  return {axis,svg:`<svg width="${width}" height="${height+20}" aria-hidden="true">${grid}${bars}${net}${targets}</svg>`};
+}
+
+function distributionBreakdown(m,series,index,investment,netLine){
+  const row=(label,value,showShare,cls="")=>{
+    const pct=showShare&&m.total?(value/m.total*100).toFixed(1)+"%":"—";
+    return `<div class="dist-row ${cls}"><span>${label}</span><b>${amount(value,fmtTrend)}</b><span>${pct}</span></div>`;
+  };
+  function item(s){
+    const label=`<i class="profit-swatch" style="background:${s.color}"></i>${escapeHTML(s.name)}`;
+    const main=row(label,s.values[index],true);
+    if(!s.rest) return main;
+    const rest=s.rest.map(name=>row(escapeHTML(name),m.positive.get(name)||0,true,"dist-child")).join("");
+    return `<details><summary>${main}</summary>${rest}</details>`;
+  }
+  const positive=series.filter(s=>!s.negative).map(item).join("");
+  const negative=series.filter(s=>s.negative).map(item).join("");
+  const total=row(investment?"投资多头合计":"总资产",m.total,true,"dist-total");
+  const net=netLine?row('<i class="dist-line"></i>月末净资产',m.net,false,"dist-total"):"";
+  return `<div class="dist-row dist-heading"><span>${m.estimated?"汇率暂估":"分组"}</span><span>金额（千元）</span><span>占比</span></div>${positive}${total}${negative}${net}`;
+}
+
+let distributionObserver;
+function renderDistribution(keys){
+  const investment=trendState.scope==="investment", share=trendState.mode==="share";
+  const netLine=!investment&&!share;
+  const months=distributionMonths(keys,investment), series=distributionSeries(months,investment);
+  const chart=$("distributionChart");
+  if(!series.length){
+    chart.innerHTML=`<p class="dist-empty">该区间暂无${investment?"投资持仓":"资产或负债余额"}。</p>`;
+    return;
+  }
+  const gaps=months.some(m=>m.gap)?" · 虚线表示缺月":"";
+  const base=investment?"投资多头":"总资产";
+  const caption=share?`以${base}为 100%${series.some(s=>s.negative)?"，负值向下显示":""}`:"月末金额（K = 千元）";
+  chart.innerHTML=`<div class="distribution-layout">
+    <div class="dist-figure">
+      <div class="dist-caption">${caption}${gaps}</div>
+      <div class="dist-plot"><div class="dist-axis num"></div><div class="dist-scroll" tabindex="0" role="region" aria-label="月末资产分布，使用左右方向键切换月份"></div></div>
+    </div>
+    <div class="dist-info num">
+      <div class="dist-month"><button aria-label="上一个有记录的月份">‹</button><strong></strong><button aria-label="下一个有记录的月份">›</button></div>
+      <div class="dist-values"></div>
+    </div>
+  </div>`;
+  const plot=chart.querySelector(".dist-scroll"), values=chart.querySelector(".dist-values");
+  const [prev,next]=chart.querySelectorAll(".dist-month button");
+  let selected=keys.indexOf(chart.dataset.month);
+  if(selected<0) selected=keys.length-1;
+
+  function select(index,reveal=false){
+    if(index<0||index>=keys.length) return;
+    plot.querySelector(".selected")?.classList.remove("selected");
+    selected=index;
+    const hit=plot.querySelector(`[data-i="${index}"]`);
+    hit.classList.add("selected");
+    if(reveal){
+      const x=Number(hit.getAttribute("x")), w=Number(hit.getAttribute("width"));
+      if(x<plot.scrollLeft) plot.scrollLeft=x;
+      else if(x+w>plot.scrollLeft+plot.clientWidth) plot.scrollLeft=x+w-plot.clientWidth;
+    }
+    chart.querySelector(".dist-month strong").textContent=keys[index];
+    prev.disabled=index===0;
+    next.disabled=index===keys.length-1;
+    const expanded=values.querySelector("details[open]");
+    values.innerHTML=distributionBreakdown(months[index],series,index,investment,netLine);
+    if(share&&!months[index].total) values.insertAdjacentHTML("beforeend",`<div class="hint">${base}为零，无法计算占比。</div>`);
+    if(expanded) values.querySelector("details").open=true;
+  }
+  function move(index,reveal){
+    if(index===selected||index<0||index>=keys.length) return;
+    chart.dataset.month=keys[index];
+    select(index,reveal);
+  }
+  prev.onclick=()=>move(selected-1,true);
+  next.onclick=()=>move(selected+1,true);
+  plot.onkeydown=e=>{
+    if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight") return;
+    e.preventDefault();
+    move(selected+(e.key==="ArrowLeft"?-1:1),true);
+  };
+  plot.onpointerover=e=>{
+    if(e.pointerType==="mouse"&&e.target.dataset.i!=null) move(Number(e.target.dataset.i),false);
+  };
+  plot.onclick=e=>{
+    if(e.target.dataset.i!=null) move(Number(e.target.dataset.i),false);
+  };
+
+  let lastWidth=0;
+  function draw(){
+    if(!plot.clientWidth||lastWidth===plot.clientWidth) return;
+    lastWidth=plot.clientWidth;
+    // 最近十二个月尽量同屏展示。长区间滚动时为点按和边缘标签留足整列空间。
+    const columns=Math.max(1,Math.floor(lastWidth/32));
+    const width=keys.length<=12||keys.length*20<=lastWidth?lastWidth:lastWidth*keys.length/columns;
+    const {axis,svg}=distributionPlot(months,series,share,netLine,width);
+    chart.querySelector(".dist-axis").innerHTML=axis;
+    plot.innerHTML=svg;
+    select(selected,true);
+  }
+  draw();
+  distributionObserver=new ResizeObserver(draw);
+  distributionObserver.observe(plot);
 }
 
 // 窗口选择事件
@@ -3146,6 +3461,7 @@ function renderMonthTabs(){
       ${k===latestKey?`<button type="button" class="close" data-del="${k}" title="删除此月（将先下载备份）" aria-label="删除 ${k}">✕</button>`:""}
     </div>`).join("");
   nav.innerHTML=`<div class="month-navigation">
+    <h2 id="monthHeading">月度明细</h2>
     ${yearOptions?`<select class="year-select" aria-label="选择年份">${yearOptions}</select>
     <div class="month-list" role="group" aria-label="选择月份">${monthTabs}</div>`:""}
     <button type="button" class="add-tab" id="btnAddMonth">＋ 添加月份</button>
@@ -4063,7 +4379,7 @@ function showInstallGuide(){
 function initPWA(){
   if(isMobileDevice()&&!window.matchMedia("(display-mode: standalone)").matches) $("btnInstallApp").hidden=false;
   if(location.protocol!=="https:"||!window.isSecureContext||!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("./service-worker.js?v=20261223-v40",{scope:"./"}).then(reg=>{
+  navigator.serviceWorker.register("./service-worker.js?v=20261228-v44",{scope:"./"}).then(reg=>{
     reg.addEventListener("updatefound",()=>{
       const worker=reg.installing;
       if(!worker) return;
