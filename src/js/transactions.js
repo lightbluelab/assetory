@@ -263,16 +263,19 @@ async function deleteFlow(id){
 }
 
 // ---------- 流水录入/编辑对话框 ----------
-// 现金/投资/负债资产的下拉选项 (返回 balance 索引)
-function assetOptions(side, selId){
-  const m=ledger.months[activeMonth];
-  const opts = m.balance.filter(r=>{
-    if(side==="cash") return r.cls==="cash";
-    if(side==="holding") return r.cls==="stock"||r.cls==="fixed"||r.cls==="fund";
-    if(side==="asset") return r.cls!=="liability";
-    if(side==="liability") return r.cls==="liability";
-    return false;
-  });
+function assetIncomeRows(){
+  const month=ledger.months[activeMonth];
+  const {rowPnl}=assetProfitAttribution(activeMonth,previousAvailableMonthKey(activeMonth));
+  return balanceLayout(month,rowPnl).sortedGroups.flatMap(group=>group.items.map(item=>item.r));
+}
+function assetOptions(side,selId,incomeRows=null){
+  const rows=incomeRows??ledger.months[activeMonth].balance;
+  const opts=rows.filter(r=>endpointMatches(side,r)&&(!incomeRows||(!r.inactive&&(side==="cash"||!isClosed(r)))));
+  // 编辑旧收益时保留原引用，避免把已清仓项目的收益转给其他资产。
+  if(incomeRows&&selId&&!opts.some(r=>r.id===selId)){
+    const original=assetById(selId);
+    if(original&&endpointMatches(side,original)) opts.push(original);
+  }
   return opts.map(r=>`<option value="${escapeAttr(r.id)}" ${r.id===selId?"selected":""}>${escapeHTML(assetLabel(r.id))} (${escapeHTML(r.currency||"CNY")})</option>`).join("");
 }
 let flowDialogLedger=null;
@@ -324,13 +327,14 @@ function buildFlowFields(f){
   $("fdFromLabel").textContent=ft.fromLabel||"流出方";
   $("fdToLabel").textContent=ft.toLabel||"流入方";
   $("fdAmountLabel").textContent=ft.assetIncome?"资产收益金额":"金额";
+  const incomeRows=ft.assetIncome?assetIncomeRows():null;
   const mkSide=(side, wrapId, selId, curVal, curText)=>{
     const wrap=$(wrapId);
     if(side==="free"){
       wrap.innerHTML=`<input id="${selId}" placeholder="自定义填写(可空)" value="${escapeAttr(curText||"")}" />`;
     }else{
       const label = side==="cash"?"现金账户":(side==="holding"?"持有资产":(side==="asset"?"已有资产":"负债"));
-      let opts=assetOptions(side, curVal);
+      let opts=assetOptions(side,curVal,incomeRows);
       if((side==="holding"&&ft.newHolding)||(side==="asset"&&ft.newAsset)) opts += `<option value="__new__">＋ 新建资产…</option>`;
       if(!opts){ wrap.innerHTML=`<span class="mut">无可选${escapeHTML(label)}，请先在资产负债表添加</span>`; return; }
       wrap.innerHTML=`<select id="${selId}">${opts}</select>`;

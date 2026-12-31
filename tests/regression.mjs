@@ -64,8 +64,14 @@ checkTrends(()=>{
   assert.deepEqual(trendMonthKeys(),[year+"-01"]);
 });
 
-// 趋势金额统一截到整千，保留原始精度供查看，月度卡片仍按原单位显示。
+// 汇总卡与月度卡共用紧凑格式，分布明细和图表刻度仍用千元。
 checkTrends(()=>{
+  const totals=n=>({net:n,assets:n,investments:n,cash:n});
+  renderTrendSummary(totals(19362000),totals(18274500));
+  assert.match($("trendSummary").innerHTML,/>-1\.09M<.*>19\.36M<.*>18\.27M</s);
+  const summary=profitSummaryCards(["收入","支出"],[{deltas:{收入:1000000,支出:-1255000}}],profitColor);
+  assert.match(summary,/>1\.00M</);
+  assert.match(summary,/>-1\.25M</);
   assert.equal(fmtTrend(2133617.5),"2,133K");
   assert.equal(fmtTrend(-797500),"-797K");
   assert.equal(fmtTrend(999),"＜1K");
@@ -590,6 +596,8 @@ checkTrends(()=>{
     context.ledger.months["2026-02"].flows=[{...flow,id:"test",date:"2026-02-28",currency:"CNY",note:"手填备注"}];
     const row=vm.runInContext("renderFlowRows()",context);
     assert.ok(row.includes(`>${flow.amount} CNY</td>`));
+    if(flow.kind==="transfer") assert.equal(row.match(/flow-transfer/g).length,2);
+    else assert.doesNotMatch(row,/flow-transfer/);
     assert.ok(row.includes(detail?`<td><span class="mut flow-detail">${detail}</span><br>手填备注</td>`:"<td>手填备注</td>"));
   }
 }
@@ -1201,6 +1209,50 @@ await checkWorkflow(async()=>{
   assert.equal(badge("l"),"");
   assert.match(badge("c"),/本月手动修改过余额/);
   assert.ok(manuallyAdjustedIds({flows:[{kind:"valuation",toAssetId:"h",amount:-2}]}).has("h"));
+});
+
+checkTrends(()=>{
+  ledger={months:{"2025-08":{},"2025-11":{},"2026-01":{},"2026-02":{}}};
+  Object.assign(trendState,{win:"custom",from:"2025-08",to:"2025-11"});
+  assert.deepEqual(trendMonthKeys(),["2025-08","2025-11"]);
+  trendState.customMode="recent";
+  trendState.count=3;
+  assert.deepEqual(trendMonthKeys(),["2025-11","2026-01","2026-02"]);
+  trendState.count=18;
+  assert.deepEqual(trendMonthKeys(),monthKeys());
+  for(const n of [0,-1,1.5,NaN]){
+    trendState.count=n;
+    assert.deepEqual(trendMonthKeys(),[]);
+    assert.match(trendWindowError(),/整数/);
+  }
+  trendState.customMode="range";
+  assert.deepEqual(trendMonthKeys(),["2025-08","2025-11"]);
+  trendState.from="2026-01";
+  assert.match(trendWindowError(),/晚于/);
+  trendState.to="2026-01";
+  assert.deepEqual(trendMonthKeys(),["2026-01"]);
+});
+
+await checkWorkflow(async()=>{
+  ledger=newLedger("资产收益来源");
+  const m=addRoot("2025-02",[
+    row("old","stock",{qty:0,price:10,costBasisCNY:0,inactive:true}),
+    row("fund","fund",{group:"A",value:300,costBasisCNY:300}),
+    row("loan","liability",{group:"A",value:250}),
+    row("closed","fund",{value:0,costBasisCNY:0}),
+    row("short","stock",{group:"B",qty:-1,price:10,costBasisCNY:10}),
+    row("cash","cash",{group:"B",value:100}),
+    row("zero","cash",{group:"B",value:0}),
+    row("usd","stock",{group:"B",currency:"USD",qty:2,price:10,costBasisCNY:140})
+  ]);
+  m.fxRates.USD=7;
+  const rows=assetIncomeRows();
+  const ids=html=>[...html.matchAll(/<option value="([^"]+)"/g)].map(match=>match[1]);
+  assert.deepEqual(ids(assetOptions("asset",null,rows)),["usd","cash","short","fund"]);
+  assert.deepEqual(ids(assetOptions("cash",null,rows)),["cash","zero"]);
+  assert.match(assetOptions("asset","old",rows),/value="old" selected/);
+  assert.ok(ids(assetOptions("holding",null)).includes("old"));
+  assert.equal(m.balance[0].id,"old");
 });
 
 console.log("全部回归测试通过");

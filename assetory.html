@@ -63,9 +63,15 @@ h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
 .trend-switch button[aria-pressed=true]{background:var(--accent);color:var(--panel);font-weight:600}
 .trend-switch button:focus-visible,.dist-month button:focus-visible,.dist-scroll:focus-visible{outline:2px solid var(--amber)}
 #trendView{margin-right:auto;background:var(--panel2)}
-#trendCustom:not([hidden]){display:flex;align-items:center;gap:5px;max-width:100%}
-#trendCustom input{min-width:0;flex:1}
-.trend-win{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.trend-win,#trendCustom:not([hidden]){display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:100%}
+#trendCustom{font-size:13px;gap:16px}
+.trend-choice,.trend-choice label,.trend-dates{display:flex;align-items:center;gap:6px;white-space:nowrap;max-width:100%}
+.trend-choice label{cursor:pointer}
+.trend-choice input[type=radio]{margin:0;accent-color:var(--accent)}
+.trend-choice:has(:checked) label{color:var(--accent);font-weight:600}
+.trend-dates input{min-width:0;flex:1}
+#trendCount{width:5em}
+.trend-choice:has(:checked) #trendCount:invalid{border-color:var(--red)}
 .trend-summary{margin:14px 0}
 .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .trend-summary .metric-cards{margin:0}
@@ -254,6 +260,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .num{font-variant-numeric:tabular-nums}
 .pos{color:var(--green)} .neg{color:var(--red)}
 .pnl-zero{color:var(--muted)}
+.flow-transfer{color:#896113;font-weight:600}
 .flow-in{color:var(--green);font-weight:600}.flow-out{color:var(--red);font-weight:600}
 .empty{color:var(--muted);padding:24px;text-align:center}
 .hint{color:var(--muted);font-size:12px;margin:8px 0}
@@ -376,6 +383,10 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .dist-axis{width:38px}
   .trend-win{width:100%}
   .trend-win select{flex:1;min-width:0}
+  #trendCustom,.trend-choice{flex-basis:100%}
+  .trend-choice{flex-wrap:wrap}
+  .trend-dates{min-width:0;flex:1 1 255px}
+  .trend-dates input{padding-inline:5px}
   .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
   .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   .trend-summary .trend-card,.card{padding:12px}
@@ -495,9 +506,18 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
           <option value="all">全部</option>
           <option value="custom">自定义…</option>
         </select>
-        <span id="trendCustom" hidden>
-          <input type="month" id="trendFrom" aria-label="开始月份" /> ~ <input type="month" id="trendTo" aria-label="结束月份" />
-        </span>
+        <div id="trendCustom" role="group" aria-label="自定义趋势区间" hidden>
+          <div class="trend-choice">
+            <label><input type="radio" name="trendMode" id="trendRange" value="range" checked /> 月份区间</label>
+            <span class="trend-dates">
+              <input type="month" id="trendFrom" aria-label="开始月份" /> 至 <input type="month" id="trendTo" aria-label="结束月份" />
+            </span>
+          </div>
+          <div class="trend-choice">
+            <label><input type="radio" name="trendMode" id="trendRecent" value="recent" aria-label="最近月数" /> 最近</label>
+            <input id="trendCount" type="number" min="1" step="1" value="6" inputmode="numeric" aria-label="月数" /> 个月
+          </div>
+        </div>
       </div>
     </div>
     <p id="trendFxWarning" class="fx-warning" hidden>部分月份汇率待确认，趋势中的人民币金额为暂估值。</p>
@@ -1853,16 +1873,19 @@ async function deleteFlow(id){
 }
 
 // ---------- 流水录入/编辑对话框 ----------
-// 现金/投资/负债资产的下拉选项 (返回 balance 索引)
-function assetOptions(side, selId){
-  const m=ledger.months[activeMonth];
-  const opts = m.balance.filter(r=>{
-    if(side==="cash") return r.cls==="cash";
-    if(side==="holding") return r.cls==="stock"||r.cls==="fixed"||r.cls==="fund";
-    if(side==="asset") return r.cls!=="liability";
-    if(side==="liability") return r.cls==="liability";
-    return false;
-  });
+function assetIncomeRows(){
+  const month=ledger.months[activeMonth];
+  const {rowPnl}=assetProfitAttribution(activeMonth,previousAvailableMonthKey(activeMonth));
+  return balanceLayout(month,rowPnl).sortedGroups.flatMap(group=>group.items.map(item=>item.r));
+}
+function assetOptions(side,selId,incomeRows=null){
+  const rows=incomeRows??ledger.months[activeMonth].balance;
+  const opts=rows.filter(r=>endpointMatches(side,r)&&(!incomeRows||(!r.inactive&&(side==="cash"||!isClosed(r)))));
+  // 编辑旧收益时保留原引用，避免把已清仓项目的收益转给其他资产。
+  if(incomeRows&&selId&&!opts.some(r=>r.id===selId)){
+    const original=assetById(selId);
+    if(original&&endpointMatches(side,original)) opts.push(original);
+  }
   return opts.map(r=>`<option value="${escapeAttr(r.id)}" ${r.id===selId?"selected":""}>${escapeHTML(assetLabel(r.id))} (${escapeHTML(r.currency||"CNY")})</option>`).join("");
 }
 let flowDialogLedger=null;
@@ -1914,13 +1937,14 @@ function buildFlowFields(f){
   $("fdFromLabel").textContent=ft.fromLabel||"流出方";
   $("fdToLabel").textContent=ft.toLabel||"流入方";
   $("fdAmountLabel").textContent=ft.assetIncome?"资产收益金额":"金额";
+  const incomeRows=ft.assetIncome?assetIncomeRows():null;
   const mkSide=(side, wrapId, selId, curVal, curText)=>{
     const wrap=$(wrapId);
     if(side==="free"){
       wrap.innerHTML=`<input id="${selId}" placeholder="自定义填写(可空)" value="${escapeAttr(curText||"")}" />`;
     }else{
       const label = side==="cash"?"现金账户":(side==="holding"?"持有资产":(side==="asset"?"已有资产":"负债"));
-      let opts=assetOptions(side, curVal);
+      let opts=assetOptions(side,curVal,incomeRows);
       if((side==="holding"&&ft.newHolding)||(side==="asset"&&ft.newAsset)) opts += `<option value="__new__">＋ 新建资产…</option>`;
       if(!opts){ wrap.innerHTML=`<span class="mut">无可选${escapeHTML(label)}，请先在资产负债表添加</span>`; return; }
       wrap.innerHTML=`<select id="${selId}">${opts}</select>`;
@@ -2803,7 +2827,7 @@ function periodAttributions(keys){
 }
 
 // ================= 趋势区 =================
-const trendState={win:"12",from:null,to:null,view:"profit",scope:"all",mode:"amount"};
+const trendState={win:"12",customMode:"range",count:6,from:null,to:null,view:"profit",scope:"all",mode:"amount"};
 for(const [id,field] of [["trendView","view"],["distributionScope","scope"],["distributionMode","mode"]]){
   $(id).addEventListener("click",event=>{
     const button=event.target.closest("button");
@@ -2812,6 +2836,13 @@ for(const [id,field] of [["trendView","view"],["distributionScope","scope"],["di
     for(const option of $(id).querySelectorAll("button")) option.setAttribute("aria-pressed",String(option===button));
     renderTrend();
   });
+}
+function trendWindowError(){
+  if(trendState.win!=="custom") return "";
+  const {customMode,count,from,to}=trendState;
+  if(customMode==="recent") return Number.isSafeInteger(count)&&count>0?"":"请输入大于零的整数月数";
+  if(!isValidMonthKey(from)||!isValidMonthKey(to)) return "请选择开始和结束月份";
+  return from>to?"开始月份不能晚于结束月份":"";
 }
 function trendMonthKeys(){
   const all=monthKeys();
@@ -2822,8 +2853,11 @@ function trendMonthKeys(){
     const current=year+"-"+String(today.getMonth()+1).padStart(2,"0");
     return all.filter(key=>key>=year+"-01" && key<=current);
   }
-  if(trendState.win==="custom" && trendState.from && trendState.to)
+  if(trendState.win==="custom"){
+    if(trendWindowError()) return [];
+    if(trendState.customMode==="recent") return all.slice(-trendState.count);
     return all.filter(k=>k>=trendState.from && k<=trendState.to);
+  }
   return all;
 }
 function palette(i){ const c=["#2e6f4e","#b8923f","#2f4858","#a6392f","#7d5ba6","#3d7ea6","#c77b3a","#6b8e3d","#9c5a4a","#5a6b8c"]; return c[i%c.length]; }
@@ -2842,7 +2876,7 @@ function renderTrend(){
   details.ontoggle=null;
   details.hidden=distribution||!keys.length;
   if(!keys.length){
-    $("trendSummary").innerHTML=ledger?`<div class="mut">暂无数据</div>`:"";
+    $("trendSummary").innerHTML=ledger?`<div class="mut" role="status">${trendWindowError()||"暂无数据"}</div>`:"";
     details.open=false;
     return;
   }
@@ -2901,13 +2935,13 @@ document.addEventListener("mouseout", e=>{
 });
 
 function renderTrendSummary(base,last){
-  const signed=(n)=>`${n>0?"+":""}${amount(n,fmtTrend)}`;
+  const signed=(n)=>`${n>0?"+":""}${amount(n)}`;
   const changeCard=(label,cur,b)=>{
     const d=cur-b, tone=d>0?"pos":d<0?"neg":"neutral";
     return `<div class="card trend-card ${tone}">
       <div class="change-label"><span>${label}</span></div>
       <div class="change-value num ${tone==="neutral"?"":tone}">${signed(d)}</div>
-      <div class="change-meta"><span>期初 ${amount(b,fmtTrend)}</span><span>期末 ${amount(cur,fmtTrend)}</span></div>
+      <div class="change-meta"><span>期初 ${amount(b)}</span><span>期末 ${amount(cur)}</span></div>
     </div>`;
   };
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
@@ -3140,7 +3174,7 @@ function profitSummaryCards(names,data,colorFor){
     const tone=value>0?"pos":value<0?"neg":"neutral";
     const label=contributionLabel(name);
     const index=names.indexOf(name);
-    return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value,fmtTrend)}</div></div>`;
+    return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value)}</div></div>`;
   }).join("");
   return `<div class="profit-summary"><div class="cards">${cards}</div></div>`;
 }
@@ -3421,16 +3455,39 @@ function renderDistribution(keys){
   distributionObserver.observe(plot);
 }
 
-// 窗口选择事件
+// 两种自定义方式各自保留输入，只有当前方式参与筛选。
+function selectTrendMode(mode){
+  trendState.customMode=mode;
+  $(mode==="recent"?"trendRecent":"trendRange").checked=true;
+  renderTrend();
+}
 $("trendWindow").addEventListener("change",e=>{
+  if(e.target.value==="custom"&&!trendState.from&&!trendState.to){
+    const current=trendMonthKeys(), keys=current.length?current:monthKeys();
+    $("trendFrom").value=trendState.from=keys[0]||"";
+    $("trendTo").value=trendState.to=keys.at(-1)||"";
+  }
   trendState.win=e.target.value;
-  $("trendCustom").hidden = e.target.value!=="custom";
+  $("trendCustom").hidden=trendState.win!=="custom";
   renderTrend();
 });
-for(const field of ["trendFrom","trendTo"]) $(field).addEventListener("change",()=>{
-  trendState.from=$("trendFrom").value; trendState.to=$("trendTo").value;
-  renderTrend();
-});
+for(const id of ["trendRange","trendRecent"]){
+  $(id).addEventListener("change",e=>selectTrendMode(e.target.value));
+}
+for(const id of ["trendFrom","trendTo","trendCount"]){
+  const mode=id==="trendCount"?"recent":"range";
+  $(id).addEventListener("click",()=>{
+    if(trendState.customMode!==mode) selectTrendMode(mode);
+  });
+  $(id).addEventListener(mode==="recent"?"input":"change",()=>{
+    if(mode==="recent") trendState.count=Number($("trendCount").value);
+    else{
+      trendState.from=$("trendFrom").value;
+      trendState.to=$("trendTo").value;
+    }
+    selectTrendMode(mode);
+  });
+}
 
 // ==================== ui module ====================
 // ---------- 渲染: 顶部 ----------
@@ -3644,6 +3701,23 @@ function priceStatusBadge(row,adjustedIds){
   return "";
 }
 
+// 先用整张表的人民币金额排序，再按流水用途筛选，避免过滤负债后改变分组顺序。
+function balanceLayout(month,rowPnl){
+  const groups=new Map(), balanceValues=new Map();
+  month.balance.forEach((r,idx)=>{
+    if(r.inactive&&!rowPnl[r.id]) return;
+    const name=r.group||"未分组", value=rowCNY(r);
+    if(!groups.has(name)) groups.set(name,{name,total:0,items:[]});
+    const group=groups.get(name);
+    group.total+=value;
+    group.items.push({r,idx});
+    balanceValues.set(r.id,value);
+  });
+  const sortedGroups=[...groups.values()].sort((a,b)=>b.total-a.total);
+  for(const group of sortedGroups) group.items.sort((a,b)=>balanceValues.get(b.r.id)-balanceValues.get(a.r.id));
+  return {balanceValues,sortedGroups};
+}
+
 function renderMonthPanel(){
   const el = $("monthPanel");
   if(inventoryEditor?.account!==ledger||inventoryEditor?.key!==activeMonth){
@@ -3695,21 +3769,9 @@ function renderMonthPanel(){
     return `<span class="amount ${tone}" title="${escapeAttr(title)}">${display>0?"+":""}${fmtMoney(display)}</span>`;
   };
 
-  // 按分组聚合
-  const groups = Object.create(null);
-  const balanceValues=new Map(m.balance.map(row=>[row.id,rowCNY(row)]));
-  const visibleBalance=m.balance.map((r,idx)=>({r,idx})).filter(({r})=>!r.inactive || assetPnl.rowPnl[r.id]);
-  visibleBalance.forEach(({r,idx})=>{ (groups[r.group||"未分组"] ||= []).push({r,idx}); });
-  // 分组之间按组总金额降序
-  const groupNames = Object.keys(groups).sort((a,b)=>{
-    const sa=groups[a].reduce((s,x)=>s+balanceValues.get(x.r.id),0);
-    const sb=groups[b].reduce((s,x)=>s+balanceValues.get(x.r.id),0);
-    return sb-sa;
-  });
-  const sortedGroups=groupNames.map(name=>({name,items:groups[name].slice().sort((a,b)=>balanceValues.get(b.r.id)-balanceValues.get(a.r.id))}));
-
+  const {balanceValues,sortedGroups}=balanceLayout(m,assetPnl.rowPnl);
   let body = "";
-  if(!visibleBalance.length){
+  if(!sortedGroups.length){
     body = `<tr><td colspan="9" class="empty">本月暂无资产条目，点「＋ 添加资产」开始。</td></tr>`;
   }else{
     sortedGroups.forEach(({name:g,items})=>{
@@ -3922,7 +3984,8 @@ function renderFlowRows(){
     const manualNote=escapeHTML(f.note||"");
     const note=details.length?`<span class="mut flow-detail">${details.join(" · ")}</span>${manualNote?`<br>${manualNote}`:""}`:manualNote;
     const typeCell = escapeHTML(ft?ft.name:f.kind) + (f.subcat?` <span class="mut">/${escapeHTML(f.subcat)}</span>`:"");
-    const direction=f.kind==="valuation"?(Number(f.amount||0)>=0?"flow-in":"flow-out"):(f.kind==="income"||f.kind==="assetIncome"||f.kind==="sell")?"flow-in":((f.kind==="expense"||f.kind==="buy"||f.kind==="repay")?"flow-out":"");
+    const direction=f.kind==="transfer"?"flow-transfer":
+      ["income","assetIncome","sell"].includes(f.kind)?"flow-in":"flow-out";
     return `<tr>
       <td>${escapeHTML(f.date||"-")}</td>
       <td class="${direction}">${typeCell}</td>
@@ -4396,7 +4459,7 @@ function showInstallGuide(){
 function initPWA(){
   if(isMobileDevice()&&!window.matchMedia("(display-mode: standalone)").matches) $("btnInstallApp").hidden=false;
   if(location.protocol!=="https:"||!window.isSecureContext||!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("./service-worker.js?v=20261228-v45",{scope:"./"}).then(reg=>{
+  navigator.serviceWorker.register("./service-worker.js?v=20261228-v47",{scope:"./"}).then(reg=>{
     reg.addEventListener("updatefound",()=>{
       const worker=reg.installing;
       if(!worker) return;

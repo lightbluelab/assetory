@@ -41,9 +41,18 @@
           <option value="all">全部</option>
           <option value="custom">自定义…</option>
         </select>
-        <span id="trendCustom" hidden>
-          <input type="month" id="trendFrom" aria-label="开始月份" /> ~ <input type="month" id="trendTo" aria-label="结束月份" />
-        </span>
+        <div id="trendCustom" role="group" aria-label="自定义趋势区间" hidden>
+          <div class="trend-choice">
+            <label><input type="radio" name="trendMode" id="trendRange" value="range" checked /> 月份区间</label>
+            <span class="trend-dates">
+              <input type="month" id="trendFrom" aria-label="开始月份" /> 至 <input type="month" id="trendTo" aria-label="结束月份" />
+            </span>
+          </div>
+          <div class="trend-choice">
+            <label><input type="radio" name="trendMode" id="trendRecent" value="recent" aria-label="最近月数" /> 最近</label>
+            <input id="trendCount" type="number" min="1" step="1" value="6" inputmode="numeric" aria-label="月数" /> 个月
+          </div>
+        </div>
       </div>
     </div>
     <p id="trendFxWarning" class="fx-warning" hidden>部分月份汇率待确认，趋势中的人民币金额为暂估值。</p>

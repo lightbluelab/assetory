@@ -49,9 +49,15 @@ h3{margin:0 0 12px;font-size:15px;font-family:var(--serif);font-weight:600}
 .trend-switch button[aria-pressed=true]{background:var(--accent);color:var(--panel);font-weight:600}
 .trend-switch button:focus-visible,.dist-month button:focus-visible,.dist-scroll:focus-visible{outline:2px solid var(--amber)}
 #trendView{margin-right:auto;background:var(--panel2)}
-#trendCustom:not([hidden]){display:flex;align-items:center;gap:5px;max-width:100%}
-#trendCustom input{min-width:0;flex:1}
-.trend-win{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.trend-win,#trendCustom:not([hidden]){display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:100%}
+#trendCustom{font-size:13px;gap:16px}
+.trend-choice,.trend-choice label,.trend-dates{display:flex;align-items:center;gap:6px;white-space:nowrap;max-width:100%}
+.trend-choice label{cursor:pointer}
+.trend-choice input[type=radio]{margin:0;accent-color:var(--accent)}
+.trend-choice:has(:checked) label{color:var(--accent);font-weight:600}
+.trend-dates input{min-width:0;flex:1}
+#trendCount{width:5em}
+.trend-choice:has(:checked) #trendCount:invalid{border-color:var(--red)}
 .trend-summary{margin:14px 0}
 .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .trend-summary .metric-cards{margin:0}
@@ -240,6 +246,7 @@ thead th{background:transparent;color:var(--muted);font-weight:600;font-size:12p
 .num{font-variant-numeric:tabular-nums}
 .pos{color:var(--green)} .neg{color:var(--red)}
 .pnl-zero{color:var(--muted)}
+.flow-transfer{color:#896113;font-weight:600}
 .flow-in{color:var(--green);font-weight:600}.flow-out{color:var(--red);font-weight:600}
 .empty{color:var(--muted);padding:24px;text-align:center}
 .hint{color:var(--muted);font-size:12px;margin:8px 0}
@@ -362,6 +369,10 @@ tr.nettotal td{background:var(--panel2);font-weight:700;font-size:15px}
   .dist-axis{width:38px}
   .trend-win{width:100%}
   .trend-win select{flex:1;min-width:0}
+  #trendCustom,.trend-choice{flex-basis:100%}
+  .trend-choice{flex-wrap:wrap}
+  .trend-dates{min-width:0;flex:1 1 255px}
+  .trend-dates input{padding-inline:5px}
   .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
   .metric-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   .trend-summary .trend-card,.card{padding:12px}

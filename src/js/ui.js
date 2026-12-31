@@ -209,6 +209,23 @@ function priceStatusBadge(row,adjustedIds){
   return "";
 }
 
+// 先用整张表的人民币金额排序，再按流水用途筛选，避免过滤负债后改变分组顺序。
+function balanceLayout(month,rowPnl){
+  const groups=new Map(), balanceValues=new Map();
+  month.balance.forEach((r,idx)=>{
+    if(r.inactive&&!rowPnl[r.id]) return;
+    const name=r.group||"未分组", value=rowCNY(r);
+    if(!groups.has(name)) groups.set(name,{name,total:0,items:[]});
+    const group=groups.get(name);
+    group.total+=value;
+    group.items.push({r,idx});
+    balanceValues.set(r.id,value);
+  });
+  const sortedGroups=[...groups.values()].sort((a,b)=>b.total-a.total);
+  for(const group of sortedGroups) group.items.sort((a,b)=>balanceValues.get(b.r.id)-balanceValues.get(a.r.id));
+  return {balanceValues,sortedGroups};
+}
+
 function renderMonthPanel(){
   const el = $("monthPanel");
   if(inventoryEditor?.account!==ledger||inventoryEditor?.key!==activeMonth){
@@ -260,21 +277,9 @@ function renderMonthPanel(){
     return `<span class="amount ${tone}" title="${escapeAttr(title)}">${display>0?"+":""}${fmtMoney(display)}</span>`;
   };
 
-  // 按分组聚合
-  const groups = Object.create(null);
-  const balanceValues=new Map(m.balance.map(row=>[row.id,rowCNY(row)]));
-  const visibleBalance=m.balance.map((r,idx)=>({r,idx})).filter(({r})=>!r.inactive || assetPnl.rowPnl[r.id]);
-  visibleBalance.forEach(({r,idx})=>{ (groups[r.group||"未分组"] ||= []).push({r,idx}); });
-  // 分组之间按组总金额降序
-  const groupNames = Object.keys(groups).sort((a,b)=>{
-    const sa=groups[a].reduce((s,x)=>s+balanceValues.get(x.r.id),0);
-    const sb=groups[b].reduce((s,x)=>s+balanceValues.get(x.r.id),0);
-    return sb-sa;
-  });
-  const sortedGroups=groupNames.map(name=>({name,items:groups[name].slice().sort((a,b)=>balanceValues.get(b.r.id)-balanceValues.get(a.r.id))}));
-
+  const {balanceValues,sortedGroups}=balanceLayout(m,assetPnl.rowPnl);
   let body = "";
-  if(!visibleBalance.length){
+  if(!sortedGroups.length){
     body = `<tr><td colspan="9" class="empty">本月暂无资产条目，点「＋ 添加资产」开始。</td></tr>`;
   }else{
     sortedGroups.forEach(({name:g,items})=>{
@@ -487,7 +492,8 @@ function renderFlowRows(){
     const manualNote=escapeHTML(f.note||"");
     const note=details.length?`<span class="mut flow-detail">${details.join(" · ")}</span>${manualNote?`<br>${manualNote}`:""}`:manualNote;
     const typeCell = escapeHTML(ft?ft.name:f.kind) + (f.subcat?` <span class="mut">/${escapeHTML(f.subcat)}</span>`:"");
-    const direction=f.kind==="valuation"?(Number(f.amount||0)>=0?"flow-in":"flow-out"):(f.kind==="income"||f.kind==="assetIncome"||f.kind==="sell")?"flow-in":((f.kind==="expense"||f.kind==="buy"||f.kind==="repay")?"flow-out":"");
+    const direction=f.kind==="transfer"?"flow-transfer":
+      ["income","assetIncome","sell"].includes(f.kind)?"flow-in":"flow-out";
     return `<tr>
       <td>${escapeHTML(f.date||"-")}</td>
       <td class="${direction}">${typeCell}</td>

@@ -275,7 +275,7 @@ function periodAttributions(keys){
 }
 
 // ================= 趋势区 =================
-const trendState={win:"12",from:null,to:null,view:"profit",scope:"all",mode:"amount"};
+const trendState={win:"12",customMode:"range",count:6,from:null,to:null,view:"profit",scope:"all",mode:"amount"};
 for(const [id,field] of [["trendView","view"],["distributionScope","scope"],["distributionMode","mode"]]){
   $(id).addEventListener("click",event=>{
     const button=event.target.closest("button");
@@ -284,6 +284,13 @@ for(const [id,field] of [["trendView","view"],["distributionScope","scope"],["di
     for(const option of $(id).querySelectorAll("button")) option.setAttribute("aria-pressed",String(option===button));
     renderTrend();
   });
+}
+function trendWindowError(){
+  if(trendState.win!=="custom") return "";
+  const {customMode,count,from,to}=trendState;
+  if(customMode==="recent") return Number.isSafeInteger(count)&&count>0?"":"请输入大于零的整数月数";
+  if(!isValidMonthKey(from)||!isValidMonthKey(to)) return "请选择开始和结束月份";
+  return from>to?"开始月份不能晚于结束月份":"";
 }
 function trendMonthKeys(){
   const all=monthKeys();
@@ -294,8 +301,11 @@ function trendMonthKeys(){
     const current=year+"-"+String(today.getMonth()+1).padStart(2,"0");
     return all.filter(key=>key>=year+"-01" && key<=current);
   }
-  if(trendState.win==="custom" && trendState.from && trendState.to)
+  if(trendState.win==="custom"){
+    if(trendWindowError()) return [];
+    if(trendState.customMode==="recent") return all.slice(-trendState.count);
     return all.filter(k=>k>=trendState.from && k<=trendState.to);
+  }
   return all;
 }
 function palette(i){ const c=["#2e6f4e","#b8923f","#2f4858","#a6392f","#7d5ba6","#3d7ea6","#c77b3a","#6b8e3d","#9c5a4a","#5a6b8c"]; return c[i%c.length]; }
@@ -314,7 +324,7 @@ function renderTrend(){
   details.ontoggle=null;
   details.hidden=distribution||!keys.length;
   if(!keys.length){
-    $("trendSummary").innerHTML=ledger?`<div class="mut">暂无数据</div>`:"";
+    $("trendSummary").innerHTML=ledger?`<div class="mut" role="status">${trendWindowError()||"暂无数据"}</div>`:"";
     details.open=false;
     return;
   }
@@ -373,13 +383,13 @@ document.addEventListener("mouseout", e=>{
 });
 
 function renderTrendSummary(base,last){
-  const signed=(n)=>`${n>0?"+":""}${amount(n,fmtTrend)}`;
+  const signed=(n)=>`${n>0?"+":""}${amount(n)}`;
   const changeCard=(label,cur,b)=>{
     const d=cur-b, tone=d>0?"pos":d<0?"neg":"neutral";
     return `<div class="card trend-card ${tone}">
       <div class="change-label"><span>${label}</span></div>
       <div class="change-value num ${tone==="neutral"?"":tone}">${signed(d)}</div>
-      <div class="change-meta"><span>期初 ${amount(b,fmtTrend)}</span><span>期末 ${amount(cur,fmtTrend)}</span></div>
+      <div class="change-meta"><span>期初 ${amount(b)}</span><span>期末 ${amount(cur)}</span></div>
     </div>`;
   };
   $("trendSummary").innerHTML=`<div class="cards metric-cards">
@@ -612,7 +622,7 @@ function profitSummaryCards(names,data,colorFor){
     const tone=value>0?"pos":value<0?"neg":"neutral";
     const label=contributionLabel(name);
     const index=names.indexOf(name);
-    return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value,fmtTrend)}</div></div>`;
+    return `<div class="card profit-card ${tone}"><div class="label"><i class="profit-swatch" style="background:${colorFor(name,index)}"></i>${escapeHTML(label)}</div><div class="profit-value num ${tone==="neutral"?"":tone}">${value>0?"+":""}${amount(value)}</div></div>`;
   }).join("");
   return `<div class="profit-summary"><div class="cards">${cards}</div></div>`;
 }
@@ -893,13 +903,36 @@ function renderDistribution(keys){
   distributionObserver.observe(plot);
 }
 
-// 窗口选择事件
+// 两种自定义方式各自保留输入，只有当前方式参与筛选。
+function selectTrendMode(mode){
+  trendState.customMode=mode;
+  $(mode==="recent"?"trendRecent":"trendRange").checked=true;
+  renderTrend();
+}
 $("trendWindow").addEventListener("change",e=>{
+  if(e.target.value==="custom"&&!trendState.from&&!trendState.to){
+    const current=trendMonthKeys(), keys=current.length?current:monthKeys();
+    $("trendFrom").value=trendState.from=keys[0]||"";
+    $("trendTo").value=trendState.to=keys.at(-1)||"";
+  }
   trendState.win=e.target.value;
-  $("trendCustom").hidden = e.target.value!=="custom";
+  $("trendCustom").hidden=trendState.win!=="custom";
   renderTrend();
 });
-for(const field of ["trendFrom","trendTo"]) $(field).addEventListener("change",()=>{
-  trendState.from=$("trendFrom").value; trendState.to=$("trendTo").value;
-  renderTrend();
-});
+for(const id of ["trendRange","trendRecent"]){
+  $(id).addEventListener("change",e=>selectTrendMode(e.target.value));
+}
+for(const id of ["trendFrom","trendTo","trendCount"]){
+  const mode=id==="trendCount"?"recent":"range";
+  $(id).addEventListener("click",()=>{
+    if(trendState.customMode!==mode) selectTrendMode(mode);
+  });
+  $(id).addEventListener(mode==="recent"?"input":"change",()=>{
+    if(mode==="recent") trendState.count=Number($("trendCount").value);
+    else{
+      trendState.from=$("trendFrom").value;
+      trendState.to=$("trendTo").value;
+    }
+    selectTrendMode(mode);
+  });
+}
