@@ -5,7 +5,7 @@
    一个账本 = 一个 JSON 文件。每月保存期末资产、流水、汇率、期初快照、
    同步版本与变更日志；流水通过稳定资产 ID 关联账户和持仓。
    Chrome/Edge 可通过 File System Access API 自动写回原文件；其他浏览器
-   在内存中编辑后下载备份。localStorage 只记住最近账本名称，不保存账本数据。
+   在内存中编辑后下载备份。localStorage 记录最近账本名称及可选的快捷解锁密钥包。
    ========================================================= */
 
 const APP_NAME = "Assetory";
@@ -381,7 +381,7 @@ function requestPassword({title="账本密码",hint="",confirm=false}={}){
   $("passwordDialog").hidden=false;
   requestAnimationFrame(()=>$("passwordNew").focus());
   return new Promise(resolve=>{
-    const close=value=>{ $("passwordDialog").hidden=true; resolve(value); };
+    const close=value=>{ $("passwordNew").value=""; $("passwordConfirm").value=""; $("passwordDialog").hidden=true; resolve(value); };
     $("btnPasswordCancel").onclick=()=>close(null);
     $("btnPasswordOk").onclick=()=>{
       const value=$("passwordNew").value;

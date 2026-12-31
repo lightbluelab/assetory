@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import {webcrypto} from "node:crypto";
 
 const source=file=>fs.readFileSync(new URL(`../${file}`,import.meta.url),"utf8");
 const functionSource=(text,name,nextName)=>{
@@ -1254,5 +1255,146 @@ await checkWorkflow(async()=>{
   assert.ok(ids(assetOptions("holding",null)).includes("old"));
   assert.equal(m.balance[0].id,"old");
 });
+
+// 用真实 Web Crypto 验证密钥包装和旧账本互通，仅替代系统验证器和浏览器存储。
+{
+  const records=new Map();
+  const context={assert,crypto:webcrypto,TextEncoder,TextDecoder,DOMException,btoa,atob,structuredClone,
+    window:{isSecureContext:true,PublicKeyCredential:{},addEventListener(){}},
+    document:{addEventListener(){}},location:{protocol:"https:"},navigator:{credentials:{}},
+    localStorage:{getItem:key=>records.get(key)??null,setItem:(key,val)=>records.set(key,val),removeItem:key=>records.delete(key)},
+    records,alert:message=>context.alerts.push(message),alerts:[]};
+  await vm.runInNewContext([source("src/js/core.js"),source("src/js/storage.js"),`(async()=>{
+    ledger=newLedger("private-ledger");
+    const password="test-password";
+    const protectedData=await protectLedger(password);
+    encryptionKey=protectedData.key;
+    encryptionMeta=protectedData.meta;
+    const original=await serializeLedger(), salt=original.encryption.salt;
+    const id=randomBytes(32), secret=randomBytes(32);
+    let input, prompts=0, registrations=0;
+    const assertCredential=async({publicKey})=>{
+      assert.equal(publicKey.userVerification,"required");
+      assert.equal(b64(publicKey.allowCredentials[0].id),b64(id));
+      assert.equal(b64(publicKey.extensions.prf.eval.first),input);
+      return {rawId:id,getClientExtensionResults:()=>({prf:{results:{first:secret}}})};
+    };
+    navigator.credentials.create=async({publicKey})=>{
+      registrations++;
+      assert.equal(publicKey.authenticatorSelection.userVerification,"required");
+      assert.equal(publicKey.authenticatorSelection.authenticatorAttachment,"platform");
+      assert.ok(!JSON.stringify(publicKey).includes(ledger.name));
+      input=b64(publicKey.extensions.prf.eval.first);
+      return {rawId:id,getClientExtensionResults:()=>({prf:{enabled:true}})};
+    };
+    navigator.credentials.get=assertCredential;
+    globalThis.renderPasskeyControl=()=>{};
+    globalThis.renderLedgerManager=()=>{};
+    setStatus=()=>{};
+    requestPassword=async()=>{ prompts++; return password; };
+    await assert.rejects(createBinding(salt,"wrong",original),/密码不正确/);
+    assert.equal(registrations,0);
+    await togglePasskey();
+    const saved=readBinding(salt);
+    assert.ok(saved&&!saved.includes(password)&&!saved.includes(b64(secret)));
+    assert.equal(records.size,1);
+    assert.equal(prompts,1);
+    const opened=await openEncryptedLedger(original,"test");
+    assert.equal(opened.data.name,ledger.name);
+    assert.equal(opened.key.extractable,false);
+    assert.equal(prompts,1);
+    encryptionKey=opened.key;
+    const backup=await serializeLedger();
+    assert.equal((await unlockLedger(backup,password)).data.name,ledger.name);
+    assert.equal(backup.schema,"assetory-encrypted-v2");
+    assert.equal(backup.encryption.iterations,1000000);
+    assert.equal(unb64(backup.encryption.salt).length,32);
+    assert.notEqual(backup.iv,original.iv);
+    const tampered=structuredClone(backup);
+    tampered.encryption.iterations=210000;
+    await assert.rejects(unlockLedger(tampered,password),/参数无效/);
+    await assert.rejects(decryptLedger(tampered,opened.key),/参数无效/);
+    const altered=structuredClone(backup);
+    altered.encryption.salt=b64(randomBytes(32));
+    await assert.rejects(decryptLedger(altered,opened.key));
+    await assert.rejects(unlockLedger(backup,"wrong"),/密码错误/);
+    navigator.credentials.get=async()=>{throw new DOMException("cancel","NotAllowedError");};
+    assert.equal((await openEncryptedLedger(backup,"test")).data.name,ledger.name);
+    assert.equal(prompts,2);
+    navigator.credentials.get=assertCredential;
+    localStorage.setItem(bindingName(salt),JSON.stringify({...JSON.parse(saved),wrapped:b64(randomBytes(48))}));
+    await openEncryptedLedger(backup,"test");
+    assert.equal(prompts,3);
+    localStorage.setItem(bindingName(salt),saved);
+    location.protocol="file:";
+    await openEncryptedLedger(backup,"test");
+    assert.equal(prompts,4);
+    location.protocol="http:";
+    location.hostname="localhost";
+    await openEncryptedLedger(backup,"test");
+    assert.equal(prompts,4);
+    location.hostname="example.test";
+    await openEncryptedLedger(backup,"test");
+    assert.equal(prompts,5);
+    location.protocol="https:";
+    await togglePasskey();
+    assert.equal(records.size,0);
+    await togglePasskey();
+    assert.ok(readBinding(salt));
+    globalThis.transact=async(label,change)=>{change();return true;};
+    const passwords=[password,"replacement"];
+    requestPassword=async()=>passwords.shift();
+    await setLedgerPassword();
+    assert.equal(readBinding(salt),null);
+    assert.notEqual(encryptionMeta.salt,salt);
+    assert.equal((await unlockLedger(await serializeLedger(),"replacement")).data.name,ledger.name);
+    assert.equal(alerts.length,0);
+    navigator.credentials.create=async()=>({rawId:id,getClientExtensionResults:()=>({prf:{enabled:false}})});
+    requestPassword=async()=>"replacement";
+    await togglePasskey();
+    assert.match(alerts.at(-1),/不支持/);
+    assert.equal(records.size,0);
+  })()`].join("\n"),context);
+}
+
+// 按旧版的固定参数独立生成 v1 密文，验证升级写入失败、重试和密码复用。
+{
+  const context={crypto:webcrypto,TextEncoder,TextDecoder,btoa,atob,assert,structuredClone,
+    window:{addEventListener(){}},document:{addEventListener(){},getElementById:()=>({})},
+    console:{error(){}},alerts:[],alert:message=>context.alerts.push(message),
+    localStorage:{removeItem(){context.removals++;}},removals:0};
+  await vm.runInNewContext([source("src/js/core.js"),source("src/js/storage.js"),`(async()=>{
+    const password="legacy-password", encoder=new TextEncoder();
+    const salt=randomBytes(16), iv=randomBytes(12);
+    const material=await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveKey"]);
+    const key=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",iterations:210000,salt},
+      material,{name:"AES-GCM",length:256},false,["encrypt"]);
+    const data=newLedger("legacy");
+    const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,encoder.encode(JSON.stringify(data)));
+    const legacy={schema:"assetory-encrypted-v1",encryption:{kdf:"PBKDF2-SHA-256",iterations:210000,salt:b64(salt)},
+      iv:b64(iv),ciphertext:b64(ciphertext)};
+    const opened=await unlockLedger(legacy,password);
+    ledger=loadLedger(opened.data); encryptionKey=opened.key; encryptionMeta=opened.meta;
+    const before=await serializeLedger();
+    assert.equal(before.schema,legacy.schema);
+    assert.equal((await unlockLedger(before,password)).data.name,"legacy");
+    for(const fn of ["renderMonthPanel","renderMonthTabs","renderTrend","renderLedgerManager","updateChangedMonths"])
+      globalThis[fn]=()=>{};
+    requestPassword=async()=>password;
+    persist=async()=>{throw new Error("write failed");};
+    await setLedgerPassword(true);
+    assert.match(alerts.at(-1),/write failed/);
+    assert.equal(encryptionKey,opened.key);
+    assert.equal(encryptionMeta.schema,legacy.schema);
+    assert.equal(removals,0);
+    let saved;
+    persist=async()=>{saved=await serializeLedger();};
+    await setLedgerPassword(true);
+    assert.equal(saved.schema,"assetory-encrypted-v2");
+    assert.notEqual(saved.encryption.salt,legacy.encryption.salt);
+    assert.equal(removals,1);
+    assert.equal(JSON.stringify((await unlockLedger(saved,password)).data),JSON.stringify(data));
+  })()`].join("\n"),context);
+}
 
 console.log("全部回归测试通过");

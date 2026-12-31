@@ -11,7 +11,7 @@ function showInstallGuide(){
 function initPWA(){
   if(isMobileDevice()&&!window.matchMedia("(display-mode: standalone)").matches) $("btnInstallApp").hidden=false;
   if(location.protocol!=="https:"||!window.isSecureContext||!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("./service-worker.js?v=20261228-v47",{scope:"./"}).then(reg=>{
+  navigator.serviceWorker.register("./service-worker.js?v=20261228-v48",{scope:"./"}).then(reg=>{
     reg.addEventListener("updatefound",()=>{
       const worker=reg.installing;
       if(!worker) return;
@@ -51,9 +51,13 @@ $("btnInstallApp").addEventListener("click",async()=>{
 $("btnInstallGuideDone").addEventListener("click",()=>{ $("installGuideDialog").hidden=true; });
 
 // 新建账本对话框
+function closeCreateDialog(){
+  $("newPassword").value=""; $("newPasswordConfirm").value="";
+  $("createDialog").hidden=true;
+}
 $("btnCreateCancel").addEventListener("click",()=>{
   if(document.body.classList.contains("launch-mode")){ location.href="./index.html"; return; }
-  $("createDialog").hidden=true;
+  closeCreateDialog();
 });
 $("btnOpenDirect").addEventListener("click",async()=>{
   await openFromFile();
@@ -70,10 +74,10 @@ $("btnCreateOk").addEventListener("click",async()=>{
     activeMonth=null; balanceEditMode=false; flowEditMode=false;
     ledger=newLedger(name); fileHandle=null; directoryHandle=null; demoMode=false; fallbackDirty=false; encryptionKey=null; encryptionMeta=null;
     if(password){
-      try{ const protectedData=await protectLedger(ledger,password); encryptionKey=protectedData.key; encryptionMeta=protectedData.meta; }
+      try{ const protectedData=await protectLedger(password); encryptionKey=protectedData.key; encryptionMeta=protectedData.meta; }
       catch(e){ ledger=null; alert("无法设置密码: "+e.message); return; }
     }
-    $("createDialog").hidden=true; renderAll();
+    closeCreateDialog(); renderAll();
     const backedUp=await backupCurrentLedger();
     setStatus(backedUp?"已创建账本；当前浏览器不支持自动写回，请保管已下载的 JSON":"账本仅保留在当前页面内存中，请尽快重新下载备份");
     return;
@@ -94,12 +98,12 @@ $("btnCreateOk").addEventListener("click",async()=>{
   await waitForTransaction();
   ledger = newLedger(name); demoMode=false; encryptionKey=null; encryptionMeta=null;
   if(password){
-    try{ const protectedData=await protectLedger(ledger,password); encryptionKey=protectedData.key; encryptionMeta=protectedData.meta; }
+    try{ const protectedData=await protectLedger(password); encryptionKey=protectedData.key; encryptionMeta=protectedData.meta; }
     catch(e){ ledger=null; alert("无法设置密码: "+e.message); return; }
   }
   try{
     await useHandle(handle,{isNew:true,directory});
-    $("createDialog").hidden=true;
+    closeCreateDialog();
     setStatus(`已创建账本：${directory.name}/${handle.name}，后续修改将自动保存`);
   }catch(e){ ledger=null; fileHandle=null; directoryHandle=null; alert("创建失败: "+e.message); }
 });
@@ -144,8 +148,13 @@ $("btnCreateOk").addEventListener("click",async()=>{
     const h=registry[last];
     // 刷新或从介绍页返回时，授权仍有效则直接恢复；否则保留已知记录供用户点击授权。
     if((await h.queryPermission({mode:"readwrite"}))==="granted"){
-      await useHandle(h,{isNew:false,directory:saved[`dir:${last}`]});
-      setStatus("已恢复账本: "+last);
+      try{
+        await useHandle(h,{isNew:false,directory:saved[`dir:${last}`]});
+        setStatus("已恢复账本: "+last);
+      }catch(error){
+        setStatus(error.name==="AbortError"?"已取消解锁":"恢复失败："+error.message);
+        $("ledgerManagerDialog").hidden=false;
+      }
       return;
     }
     if(action==="resume"){

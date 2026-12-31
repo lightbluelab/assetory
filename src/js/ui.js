@@ -4,11 +4,13 @@ function applyLedgerIdentity(){
   $("brandName").textContent = ledger ? ledger.name : "资产、负债与净值";
 }
 function renderLedgerManager(){
+  renderPasskeyControl();
   const names=Object.keys(registry).sort();
   $("ledgerManagerCurrent").innerHTML = ledger ? `当前账本：<b>${escapeHTML(ledger.name)}</b>` : "当前未打开账本";
   $("btnBackup").disabled=!ledger;
   $("btnManagerRename").disabled=!ledger;
   $("btnManagerPassword").disabled=!ledger;
+  $("btnUpgradeEncryption").hidden=encryptionMeta?.schema!==LEGACY_ENCRYPTION;
   $("btnManagerPassword").textContent=encryptionKey?"修改密码":"设置密码";
   $("ledgerManagerList").innerHTML = names.length
     ? names.map(n=>`<div class="ledger-item"><button class="ledger-switch" data-ledger-switch="${escapeAttr(n)}"><span class="ledger-name">${escapeHTML(n)}</span><span class="ledger-state">${ledger&&n===ledger.name?"当前":"切换"}</span></button><button class="mini danger" data-ledger-remove="${escapeAttr(n)}">删除记录</button></div>`).join("")
@@ -947,7 +949,9 @@ $("btnManagerDone").addEventListener("click",()=>$("ledgerManagerDialog").hidden
 $("btnManagerCreate").addEventListener("click",()=>{ $("ledgerManagerDialog").hidden=true; openCreateDialog(); });
 $("btnManagerOpen").addEventListener("click",async()=>{ $("ledgerManagerDialog").hidden=true; await openFromFile(); });
 $("btnManagerRename").addEventListener("click",renameCurrentLedger);
-$("btnManagerPassword").addEventListener("click",setLedgerPassword);
+$("btnPasskey").addEventListener("click",togglePasskey);
+$("btnManagerPassword").addEventListener("click",()=>setLedgerPassword());
+$("btnUpgradeEncryption").addEventListener("click",()=>setLedgerPassword(true));
 $("ledgerManagerList").addEventListener("click",e=>{
   const remove=e.target.closest("[data-ledger-remove]"); if(remove){ removeLedgerRecord(remove.dataset.ledgerRemove); return; }
   const switcher=e.target.closest("[data-ledger-switch]"); if(switcher) switchLedger(switcher.dataset.ledgerSwitch);

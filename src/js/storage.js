@@ -27,31 +27,164 @@ function b64(bytes){
   return btoa(binary);
 }
 function unb64(value){ return Uint8Array.from(atob(value),c=>c.charCodeAt(0)); }
-async function deriveEncryptionKey(password,salt){
-  const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
-  return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:210000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+const LEGACY_ENCRYPTION="assetory-encrypted-v1";
+const CURRENT_ENCRYPTION="assetory-encrypted-v2";
+const PASSWORD_KDF="PBKDF2-SHA-256";
+const CURRENT_ITERATIONS=1000000;
+
+function isEncryptedLedger(wrapper){
+  return wrapper.schema===CURRENT_ENCRYPTION||wrapper.schema===LEGACY_ENCRYPTION;
 }
-async function protectLedger(data,password){
+// 只接受已发布的参数组合，避免导入文件任意指定计算量或降级参数。
+function readEncryptionMeta(wrapper){
+  const legacy=wrapper.schema===LEGACY_ENCRYPTION;
+  const {kdf,iterations,salt}=wrapper.encryption||{};
+  if(!isEncryptedLedger(wrapper)||kdf!==PASSWORD_KDF||iterations!==(legacy?210000:CURRENT_ITERATIONS)||
+    typeof salt!=="string"||unb64(salt).length!==(legacy?16:32)||unb64(wrapper.iv).length!==12)
+    throw new Error("加密账本参数无效或版本不受支持");
+  return {schema:wrapper.schema,salt,iterations};
+}
+function ledgerCipher(meta,iv){
+  const params={name:"AES-GCM",iv,tagLength:128};
+  if(meta.schema===CURRENT_ENCRYPTION){
+    const header=[meta.schema,PASSWORD_KDF,meta.iterations,meta.salt];
+    params.additionalData=new TextEncoder().encode(JSON.stringify(header));
+  }
+  return params;
+}
+async function deriveEncryptionKey(password,meta,extractable=false){
+  const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
+  const params={name:"PBKDF2",salt:unb64(meta.salt),iterations:meta.iterations,hash:"SHA-256"};
+  return crypto.subtle.deriveKey(params,material,{name:"AES-GCM",length:256},extractable,["encrypt","decrypt"]);
+}
+async function protectLedger(password){
   if(!crypto.subtle) throw new Error("当前浏览器不支持本地加密");
-  const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
-  const key=await deriveEncryptionKey(password,salt);
-  const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(data)));
-  return {schema:"assetory-encrypted-v1",encryption:{kdf:"PBKDF2-SHA-256",iterations:210000,salt:b64(salt)},iv:b64(iv),ciphertext:b64(ciphertext),key,meta:{salt:b64(salt)}};
+  const meta={schema:CURRENT_ENCRYPTION,salt:b64(randomBytes(32)),iterations:CURRENT_ITERATIONS};
+  return {key:await deriveEncryptionKey(password,meta),meta};
 }
 async function serializeLedger(){
   if(!encryptionKey) return ledger;
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv},encryptionKey,new TextEncoder().encode(JSON.stringify(ledger)));
-  return {schema:"assetory-encrypted-v1",encryption:{kdf:"PBKDF2-SHA-256",iterations:210000,salt:encryptionMeta.salt},iv:b64(iv),ciphertext:b64(ciphertext)};
+  const meta=encryptionMeta, iv=randomBytes(12);
+  const plain=new TextEncoder().encode(JSON.stringify(ledger));
+  const ciphertext=await crypto.subtle.encrypt(ledgerCipher(meta,iv),encryptionKey,plain);
+  return {schema:meta.schema,encryption:{kdf:PASSWORD_KDF,iterations:meta.iterations,salt:meta.salt},iv:b64(iv),ciphertext:b64(ciphertext)};
+}
+async function decryptLedger(wrapper,key){
+  const meta=readEncryptionMeta(wrapper);
+  const plain=await crypto.subtle.decrypt(ledgerCipher(meta,unb64(wrapper.iv)),key,unb64(wrapper.ciphertext));
+  return {data:JSON.parse(new TextDecoder().decode(plain)),key,meta};
 }
 async function unlockLedger(wrapper,password){
+  const meta=readEncryptionMeta(wrapper);
   try{
-    const salt=unb64(wrapper.encryption.salt), key=await deriveEncryptionKey(password,salt);
-    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(wrapper.iv)},key,unb64(wrapper.ciphertext));
-    return {data:JSON.parse(new TextDecoder().decode(plain)),key,meta:{salt:wrapper.encryption.salt}};
+    const key=await deriveEncryptionKey(password,meta);
+    return await decryptLedger(wrapper,key);
   }catch(e){ throw new Error("密码错误或加密账本已损坏"); }
 }
 
+// 每次设置密码都会生成新盐。浏览器只保存该盐对应的加密密钥包，账本文件格式保持 v1。
+function bindingName(salt){ return "assetory.passkey.v1."+salt; }
+function canUsePasskeys(){
+  const localPreview=location.protocol==="http:"&&location.hostname==="localhost";
+  return (location.protocol==="https:"||localPreview)&&window.isSecureContext&&window.PublicKeyCredential&&
+    navigator.credentials?.create&&navigator.credentials?.get&&crypto.subtle;
+}
+function readBinding(salt){
+  try{ return localStorage.getItem(bindingName(salt)); }
+  catch{ return null; }
+}
+function randomBytes(size){ return crypto.getRandomValues(new Uint8Array(size)); }
+async function credentialSecret(id,input){
+  const credential=await navigator.credentials.get({publicKey:{
+    challenge:randomBytes(32),userVerification:"required",
+    allowCredentials:[{type:"public-key",id:unb64(id)}],
+    extensions:{prf:{eval:{first:input}}}
+  }});
+  if(!credential||b64(credential.rawId)!==id) throw new Error("未选中绑定的通行密钥");
+  return credential.getClientExtensionResults().prf?.results?.first;
+}
+async function wrappingKey(secret){
+  if(secret?.byteLength!==32) throw new Error("此通行密钥不支持加密解锁，请使用账本密码");
+  return crypto.subtle.importKey("raw",secret,"AES-GCM",false,["wrapKey","unwrapKey"]);
+}
+function bindingParams(salt,id,iv){
+  return {name:"AES-GCM",iv,additionalData:new TextEncoder().encode(bindingName(salt)+"."+id)};
+}
+async function createBinding(salt,password,wrapper){
+  // 仅在绑定时临时派生可包装的密钥，并用当前密文验证密码。
+  const key=await deriveEncryptionKey(password,readEncryptionMeta(wrapper),true);
+  try{ await decryptLedger(wrapper,key); }
+  catch{ throw new Error("账本密码不正确"); }
+  const input=randomBytes(32), iv=randomBytes(12);
+  const label="Assetory "+b64(randomBytes(6));
+  const credential=await navigator.credentials.create({publicKey:{
+    challenge:randomBytes(32),rp:{name:"Assetory"},
+    user:{id:randomBytes(32),name:label,displayName:label},
+    pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],
+    authenticatorSelection:{authenticatorAttachment:"platform",residentKey:"required",userVerification:"required"},
+    extensions:{prf:{eval:{first:input}}}
+  }});
+  if(!credential) throw new Error("未创建通行密钥");
+  const id=b64(credential.rawId), prf=credential.getClientExtensionResults().prf;
+  if(prf?.enabled===false) throw new Error("此通行密钥不支持加密解锁，请使用账本密码");
+  const secret=prf?.results?.first??await credentialSecret(id,input);
+  const wrapped=await crypto.subtle.wrapKey("raw",key,await wrappingKey(secret),bindingParams(salt,id,iv));
+  return JSON.stringify({id,input:b64(input),iv:b64(iv),wrapped:b64(wrapped)});
+}
+async function openEncryptedLedger(wrapper,name){
+  const {salt}=readEncryptionMeta(wrapper);
+  const binding=canUsePasskeys()&&readBinding(salt);
+  let hint="请输入账本密码";
+  if(binding){
+    try{
+      const {id,input,iv,wrapped}=JSON.parse(binding);
+      const secret=await credentialSecret(id,unb64(input));
+      const key=await crypto.subtle.unwrapKey("raw",unb64(wrapped),await wrappingKey(secret),
+        bindingParams(salt,id,unb64(iv)),"AES-GCM",false,["encrypt","decrypt"]);
+      if(readBinding(salt)!==binding) throw new Error("绑定已变更");
+      return await decryptLedger(wrapper,key);
+    }catch{ hint="快捷解锁未完成，请输入账本密码。可在账本管理中关闭或重新绑定。"; }
+  }
+  const password=await requestPassword({title:`打开加密账本：${name}`,hint});
+  if(password==null) throw new DOMException("已取消解锁","AbortError");
+  return unlockLedger(wrapper,password);
+}
+let bindingBusy=false;
+function renderPasskeyControl(){
+  const visible=Boolean(encryptionKey&&!demoMode&&canUsePasskeys());
+  $("passkeyControl").hidden=!visible;
+  if(!visible) return;
+  const enabled=Boolean(readBinding(encryptionMeta.salt));
+  $("btnPasskey").disabled=bindingBusy;
+  $("btnPasskey").textContent=enabled?"关闭快捷解锁":"启用快捷解锁";
+  $("passkeyHint").textContent=enabled?"此浏览器已启用，仍可用账本密码解锁。":"由系统验证，也可能使用设备密码。请保留账本密码。";
+}
+async function togglePasskey(){
+  if(bindingBusy||!encryptionKey||demoMode||!canUsePasskeys()) return;
+  const {salt}=encryptionMeta, account=ledger, currentKey=encryptionKey;
+  const existing=readBinding(salt);
+  bindingBusy=true;
+  renderPasskeyControl();
+  try{
+    if(existing){
+      localStorage.removeItem(bindingName(salt));
+      setStatus("已关闭此浏览器的快捷解锁");
+      return;
+    }
+    const password=await requestPassword({title:"启用 Touch ID / Face ID",hint:"输入当前账本密码，再按系统提示创建通行密钥。"});
+    if(password==null) return;
+    if(ledger!==account||encryptionKey!==currentKey) throw new Error("账本已变化，请重新操作");
+    const binding=await createBinding(salt,password,await serializeLedger());
+    if(ledger!==account||encryptionKey!==currentKey||readBinding(salt)!==existing) throw new Error("账本或绑定已变化，请重新操作");
+    localStorage.setItem(bindingName(salt),binding);
+    setStatus("已启用快捷解锁");
+  }catch(error){
+    alert(error.name==="Error"?error.message:"未完成快捷解锁设置，请检查浏览器和通行密钥是否支持此功能。仍可使用原密码。");
+  }finally{
+    bindingBusy=false;
+    renderPasskeyControl();
+  }
+}
 
 // ---------- 存储层 (严格文件绑定) ----------
 function hasUnsavedFallbackChanges(){ return Boolean(ledger&&!demoMode&&!fileHandle&&fallbackDirty); }
@@ -116,10 +249,8 @@ async function useHandle(handle, {isNew, directory}={}){
     const file=await handle.getFile();
     let obj=JSON.parse(await file.text());
     nextEncryptionKey=null; nextEncryptionMeta=null;
-    if(obj.schema==="assetory-encrypted-v1"){
-      const password=await requestPassword({title:`打开加密账本：${file.name}`,hint:"请输入此账本的密码以解锁本地 JSON"});
-      if(password==null){ const e=new Error("已取消输入密码"); e.name="AbortError"; throw e; }
-      const unlocked=await unlockLedger(obj,password);
+    if(isEncryptedLedger(obj)){
+      const unlocked=await openEncryptedLedger(obj,file.name);
       obj=unlocked.data; nextEncryptionKey=unlocked.key; nextEncryptionMeta=unlocked.meta;
     }
     nextLedger=loadLedger(obj);
@@ -165,10 +296,8 @@ async function importFallbackFile(file){
   try{
     let obj=JSON.parse(await file.text());
     let nextEncryptionKey=null, nextEncryptionMeta=null;
-    if(obj.schema==="assetory-encrypted-v1"){
-      const password=await requestPassword({title:`打开加密账本：${file.name}`,hint:"请输入此账本的密码以解锁本地 JSON"});
-      if(password==null) return;
-      const unlocked=await unlockLedger(obj,password);
+    if(isEncryptedLedger(obj)){
+      const unlocked=await openEncryptedLedger(obj,file.name);
       obj=unlocked.data; nextEncryptionKey=unlocked.key; nextEncryptionMeta=unlocked.meta;
     }
     const nextLedger=loadLedger(obj);
@@ -179,7 +308,7 @@ async function importFallbackFile(file){
     await prepareLedgerMonth();
     $("openDialog").hidden=true;
     setStatus(`已导入 ${file.name}；请使用「备份」下载编辑后的 JSON`);
-  }catch(e){ alert("导入失败: "+e.message); }
+  }catch(e){ if(e.name!=="AbortError") alert("导入失败: "+e.message); }
 }
 
 async function loadDemoLedger(){
@@ -255,19 +384,23 @@ async function renameCurrentLedger(){
   renderAll(); renderLedgerManager();
   setStatus("已重命名账本: "+name);
 }
-async function setLedgerPassword(){
+async function setLedgerPassword(upgrade=false){
   await waitForTransaction();
   if(!ledger) return;
-  const account=ledger, previousKey=encryptionKey;
+  const account=ledger, previousKey=encryptionKey, oldSalt=encryptionMeta?.salt;
+  if(upgrade&&encryptionMeta?.schema!==LEGACY_ENCRYPTION) return;
+  let oldPassword;
   if(encryptionKey){
-    const oldPassword=await requestPassword({title:`验证当前密码：${ledger.name}`,hint:"修改或取消密码保护前，请先输入当前密码"});
+    oldPassword=await requestPassword({title:upgrade?"升级账本加密":`验证当前密码：${ledger.name}`,
+      hint:upgrade?"输入原密码升级。旧版无法打开升级后的文件，快捷解锁需重新绑定。":"修改或取消密码保护前，请先输入当前密码"});
     if(oldPassword==null) return;
     try{
       const wrapper=fileHandle ? JSON.parse(await (await fileHandle.getFile()).text()) : await serializeLedger();
+      if(wrapper.encryption?.salt!==oldSalt){ alert("文件已变化，请重新打开账本"); return; }
       await unlockLedger(wrapper,oldPassword);
     }catch(e){ alert("当前密码不正确"); return; }
   }
-  const password=await requestPassword({
+  const password=upgrade?oldPassword:await requestPassword({
     title:`${encryptionKey?"修改密码保护":"设置密码保护"}：${ledger.name}`,
     hint:encryptionKey?"留空并确认将取消密码保护，账本恢复为明文 JSON。":"可留空以保持明文 JSON。",
     confirm:true
@@ -275,15 +408,20 @@ async function setLedgerPassword(){
   if(password==null) return;
   try{
     if(!password&&!previousKey){ setStatus("账本保持明文存储"); return; }
-    const protectedData=password?await protectLedger(account,password):null;
+    const protectedData=upgrade||password?await protectLedger(password):null;
     while(transactionInProgress) await transactionInProgress;
     if(ledger!==account||encryptionKey!==previousKey){ alert("账本已变化，请重新修改密码"); return; }
-    const ok=await transact("修改账本密码",()=>{
+    const ok=await transact(upgrade?"升级账本加密":"修改账本密码",()=>{
       encryptionKey=protectedData?.key||null; encryptionMeta=protectedData?.meta||null;
     },{forcePersist:true});
     if(ok){
+      if(oldSalt){
+        try{ localStorage.removeItem(bindingName(oldSalt)); }
+        catch{ alert("原账本副本的快捷解锁绑定未清除，请检查浏览器存储设置"); }
+      }
       renderLedgerManager();
-      setStatus(password?"已更新账本密码":"已取消密码保护，账本已恢复为明文 JSON");
+      const message=upgrade?"已升级账本加密":password?"已更新账本密码":"已取消密码保护，账本已恢复为明文 JSON";
+      setStatus(fileHandle?message:message+"，请点击「备份」下载新文件");
     }
   }catch(e){
     alert("设置密码失败，原密码状态已保留: "+e.message);
